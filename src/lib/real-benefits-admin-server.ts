@@ -12,10 +12,10 @@ const promoSubtotal = z.number().int().min(0).max(100000000);
 const eligiblePackages = z.array(id).min(1).max(100).refine(ids => new Set(ids).size === ids.length);
 const create = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("COUPON"), title: z.string().trim().min(1).max(120), couponType: z.enum(["FRIEND_PASS", "EXTRA_DAYS"]), quota: z.number().int().min(1).max(100), bonusDays: z.number().int().min(0).max(365), activationDurationMinutes: z.number().int().min(0).max(2147483647).nullable().optional(), expiresAt: expiry }).strict().refine(p => p.couponType === "EXTRA_DAYS" ? p.quota === 1 && p.bonusDays > 0 : p.bonusDays === 0),
-  z.object({ promoDescription: z.string().trim().min(1).max(500).optional(), promoRecipientLimit: z.number().int().min(1).max(1000000).nullable().optional(), kind: z.literal("PROMO"), title: z.string().trim().min(1).max(120), code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{3,40}$/), discountType: z.enum(["FIXED", "PERCENT"]), discountValue: z.number().finite().min(0.01).max(100000000), minSatang: promoSubtotal, maxSatang: promoSubtotal.nullable().optional(), eligiblePackageIds: eligiblePackages.nullable().optional(), maxDiscountSatang: z.number().int().min(1).max(100000000).nullable(), usageLimit: z.number().int().min(1).max(1000000), expiresAt: expiry }).strict()
+  z.object({ promoDescription: z.string().trim().min(1).max(500).optional(), promoRecipientLimit: z.number().int().min(1).max(1000000).nullable().optional(), kind: z.literal("PROMO"), title: z.string().trim().min(1).max(120), code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{3,40}$/), discountType: z.enum(["FIXED", "PERCENT"]), discountValue: z.number().finite().min(0).max(100000000), minSatang: promoSubtotal, maxSatang: promoSubtotal.nullable().optional(), eligiblePackageIds: eligiblePackages.nullable().optional(), maxDiscountSatang: z.number().int().min(1).max(100000000).nullable(), usageLimit: z.number().int().min(1).max(1000000), expiresAt: expiry }).strict()
     .refine(p => p.discountType === "PERCENT"
       ? p.discountValue >= 0.01 && p.discountValue <= 100 && Math.abs(Math.round(p.discountValue * 100) - p.discountValue * 100) < 1e-6
-      : Number.isInteger(p.discountValue) && p.discountValue >= 1)
+      : Number.isInteger(p.discountValue))
     .refine(p => p.maxSatang == null || p.maxSatang >= p.minSatang),
 ]);
 const recipientGroup = z.enum(["ALL", "1", "30", "90", "180", "365"]);
@@ -52,8 +52,9 @@ export function benefitPayload(action: string, body: Record<string, unknown>) {
   if (!parsed.success) return null;
   if (action === "create") {
     const data = parsed.data as z.infer<typeof create>;
-    if (data.kind === "PROMO" && data.discountType === "PERCENT") {
-      return { ...data, discountValue: Math.round(data.discountValue * 100) / 100 };
+    if (data.kind === "PROMO") {
+      if (data.discountType === "PERCENT") return { ...data, discountValue: Math.round(data.discountValue * 100) / 100 };
+      if (data.discountValue === 0) return { ...data, maxSatang: data.maxSatang ?? null };
     }
   }
   return parsed.data;
@@ -137,6 +138,9 @@ export async function benefitsAdminAction(request: Request, action: string) {
     if (!body) return json({ error: "ต้องระบุ JSON" }, 400);
     const payload = benefitPayload(action, body);
     if (!payload) return json({ error: "ข้อมูลไม่ถูกต้อง" }, 400);
+    if ("discountType" in payload && payload.discountType === "FIXED" && payload.discountValue === 0 && member.role !== "OWNER") {
+      return json({ error: "เฉพาะ Owner ที่สร้างโค้ดแนะนำเทรนเนอร์ได้" }, 403);
+    }
     if (action === "grant-preview") {
       return json({ data: previewResult.parse(await execute("grant_preview", null, payload)) });
     }

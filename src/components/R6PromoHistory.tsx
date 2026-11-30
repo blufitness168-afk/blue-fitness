@@ -32,8 +32,8 @@ export default function R6PromoHistory({ staff = false, refresh = 0, fallback, a
   if (current?.notInstalled && fallback) return <>{fallback}</>;
   const page = current?.data;
   return <section className="space-y-3">
-    <h2 className="font-bold">{staff ? "ประวัติมอบหมายและใช้โปรโมโค้ด" : "โปรโมโค้ดของฉัน"}</h2>
-    {!staff && <p className="text-sm">กรอกโค้ดในหน้าซื้อแพ็กเกจ ระบบจะตรวจเงื่อนไขและโควตาก่อนสร้างคำสั่งซื้อ</p>}
+    <h2 className="font-bold">ประวัติมอบหมายโค้ดส่วนลด (ระบบเดิม)</h2>
+    {!staff && <p className="text-sm">ถ้ามีรหัสส่วนลด ให้กรอกตอนซื้อแพ็กเกจได้เลย ไม่ต้องรอให้โค้ดปรากฏในหน้านี้</p>}
     <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
       event.preventDefault();
       const params = new URLSearchParams();

@@ -15,6 +15,7 @@ type Order = {
   readiness: { transfersEnabled: boolean; blocker: string | null }; rejectionReason: string | null;
   status: "PENDING" | "PAID" | "REJECTED"; qrPayload: string | null; membershipExpiresAt: string | null; pointsEarned: number;
   checkoutCoupon?: { title: string; kind: "DISCOUNT" | "POINTS"; points: number } | null;
+  referralCode?: string;
 };
 type CheckoutCoupon = { id: number; title: string; code: string; unit: "PERCENT" | "SATANG" | "POINTS"; value: number; cap: number | null };
 const money = (amount: number) => (amount / 100).toLocaleString("th-TH", { minimumFractionDigits: 2 });
@@ -201,18 +202,20 @@ function PaymentForm({ pkg, onClose }: { pkg: PaymentPackage; onClose: () => voi
       {!loaded && <p>กำลังโหลดรายการค้าง...</p>}
       {order?.status === "PAID" ? <section className="space-y-3 text-center"><CheckCircle2 className="mx-auto text-emerald-600" size={48} /><h3 className="font-bold">ชำระสำเร็จและบันทึกสมาชิกจริงแล้ว</h3><p>หมดอายุ {order.membershipExpiresAt ? date(order.membershipExpiresAt) : "—"}</p><p>ได้รับ {order.pointsEarned} แต้ม</p><Link href="/member" className={button} onClick={onClose}>ดูบัญชีสมาชิก</Link></section> : order?.status === "REJECTED" ? <section role="alert" className="rounded-xl bg-rose-50 p-3 text-sm">รายการถูกปิดโดยไม่เพิ่มสิทธิ์ ({order.rejectionReason}) หากโอนแล้วติดต่อเจ้าของเรื่องยอดโอน ห้ามโอนซ้ำ</section> : <>
         {!order && <>
-          <label className="block text-sm">โค้ดส่วนลด (ถ้ามี)<input value={promoCode} maxLength={40} disabled={busy || !!couponId} onChange={e => { setPromoCode(e.target.value); requestKey.current = null; }} className="mt-1 w-full rounded-xl border p-3" /></label>
+          <label className="block text-sm">โค้ดส่วนลด / โค้ดแนะนำ (ถ้ามี)<input value={promoCode} maxLength={40} autoCapitalize="characters" autoCorrect="off" spellCheck={false} aria-describedby="payment-promo-help" disabled={busy || !!couponId} onChange={e => { setPromoCode(e.target.value); requestKey.current = null; }} className="mt-1 w-full rounded-xl border p-3" /></label>
+          <p id="payment-promo-help" className="text-xs">กรอกรหัสที่ได้รับ แล้วกด “สร้างคำสั่งซื้อ / แสดงยอดจริง” เพื่อดูยอดหลังหักส่วนลด</p>
           {checkoutCoupons.length > 0 && <label className="block text-sm">คูปองจากกระเป๋าที่เปิดใช้แล้ว
             <select value={couponId} disabled={busy || !!promoCode.trim()} onChange={e => { setCouponId(e.target.value); requestKey.current = null; }} className="mt-1 w-full rounded-xl border p-3">
               <option value="">ไม่ใช้คูปอง</option>
               {checkoutCoupons.map(coupon => <option key={coupon.id} value={coupon.id}>{couponLabel(coupon)}</option>)}
             </select>
           </label>}
-          <p className="text-xs">ใช้โค้ดส่วนลดหรือคูปองได้อย่างใดอย่างหนึ่ง ราคาและสิทธิ์ตรวจโดยเซิร์ฟเวอร์</p>
+          <p className="text-xs">ใช้โค้ดส่วนลดหรือคูปองได้อย่างใดอย่างหนึ่ง · <Link href="/member/benefits#claim-coupon" className="font-bold underline">มีรหัสคูปอง? รับและเปิดใช้ในกระเป๋า</Link></p>
           <button className={`${button} w-full`} disabled={busy || !loaded || !transfersEnabled} onClick={() => void run(create)}>สร้างคำสั่งซื้อ / แสดงยอดจริง</button>
         </>}
         {order && <>
           <p className="text-sm">ราคา ฿{money(order.subtotalSatang)} • ลด ฿{money(order.discountSatang)}</p><p className="text-2xl font-black">ยอดโอน ฿{money(order.amountSatang)}</p>
+          {order.referralCode && <p className="text-sm">ใช้โค้ดแนะนำ {order.referralCode} แล้ว (ราคาไม่เปลี่ยน)</p>}
           {order.checkoutCoupon && <p className="text-sm">คูปอง: {order.checkoutCoupon.title}{order.checkoutCoupon.kind === "POINTS" ? ` (+${order.checkoutCoupon.points} แต้มเมื่อชำระสำเร็จ)` : ""}</p>}
           <p className="text-sm">ยืนยันชำระสำเร็จจะได้รับ {order.pointsEarned} แต้ม{(order.package.bonusPoints ?? 0) > 0 ? ` (รวมโบนัสแพ็กเกจ ${order.package.bonusPoints} แต้ม)` : ""}</p>
           {transfersEnabled && <p className="text-sm">{order.receiver.name}<br />PromptPay {order.receiver.promptpay}<br />บัญชี {order.receiver.bankAccount} • ธนาคาร {{ "002": "กรุงเทพ", "004": "กสิกรไทย" }[order.receiver.bankCode] ?? order.receiver.bankCode}</p>}

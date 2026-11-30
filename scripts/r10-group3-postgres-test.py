@@ -119,6 +119,94 @@ def exercise(query):
     assert read("SELECT owner_special_access_read('token-2','BLU-4');")['active'] is False
     print('PASS: OWNER-only special access (null expiry, kiosk admit, suspended block, expiry & revoke)', flush=True)
 
+    # Existing redemptions still count; a new code is usable on a first order without an assignment.
+    apply('20261211_R6_shared_promo_codes')
+    query('UPDATE members SET status=\'PENDING\' WHERE id IN (4,5,6);')
+    query("SELECT package_catalog_action('token-2','update',gen_random_uuid(),'{\"id\":7,\"expectedVersion\":2,\"priceSatang\":110000}'::jsonb);")
+    shared = read("""SELECT r6_create_scoped_promo('token-2',gen_random_uuid(),
+      '{"kind":"PROMO","title":"Shared","code":"SO04","discountType":"PERCENT","discountValue":9.1,
+        "minSatang":99000,"maxSatang":null,"maxDiscountSatang":null,"usageLimit":2,"expiresAt":"2099-01-01T00:00:00Z"}'::jsonb);""")
+    def shared_order(member, key=None, code='SO04', package=7, version=3):
+        quote = json.dumps({'package': {'id': package, 'catalogVersion': version}, 'promo': {'code': code}})
+        return f"""SELECT to_jsonb(o) FROM create_catalog_package_payment_order(
+          gen_random_uuid(),{member},'token-{member}','{key or uuid4()}',$q${quote}$q$::jsonb,
+          '{{"promptpay":"0890000000","bankCode":"002","bankAccount":"1234567890","name":"SYNTHETIC"}}'::jsonb) o;"""
+    deny(shared_order(4, package=1, version=1), 'P0001')
+    deny(shared_order(4, code='TYPO'), 'P0001')
+    replay_key = uuid4()
+    first = read(shared_order(4, replay_key))
+    assert (first['subtotal_satang'], first['discount_satang'], first['amount_satang']) == (110000, 10010, 99990), first
+    assert read(shared_order(4, replay_key))['id'] == first['id']
+    deny(shared_order(4), 'P0001')
+    assert read(shared_order(5))['amount_satang'] == 99990
+    deny(shared_order(6), 'P0001')
+    assert scalar(f"SELECT count(*) FROM benefit_assignments WHERE definition_id={shared['id']}") == '0'
+    assert scalar("""SELECT count(*) FROM benefit_promo_reservations r JOIN package_payment_orders o ON o.id=r.order_id
+      WHERE r.assignment_id IS NULL AND r.actor_id=o.member_id AND o.promo_code='SO04'""") == '2'
+    assert scalar(f"SELECT assignment_id IS NOT NULL FROM benefit_promo_reservations WHERE order_id='{order['id']}'") == 't'
+    print('PASS: shared SO04 1100.00 -> 999.90 on first checkout; minimum, unknown code, account limit, replay, shared quota and legacy history', flush=True)
+
+    apply('20261212_R6_shared_coupon_codes')
+    assert scalar("SELECT NOT has_function_privilege('g3_untrusted','r6_claim_coupon(text,text,uuid)','EXECUTE')") == 't'
+    def coupon_campaign(code):
+        payload = json.dumps(dict(title='Synthetic discount', campaignCode=code, campaignKind='DISCOUNT',
+                                  description='Test', usesPerCoupon=1, bonusDays=0, perMember=1, total=1,
+                                  expiresAt='2099-01-01T00:00:00Z', activationDurationMinutes=0,
+                                  checkoutUnit='PERCENT', checkoutValue=5, checkoutCap=None))
+        return read(f"SELECT real_benefits_admin_action('token-2','create_r6_campaign',gen_random_uuid(),$p${payload}$p$::jsonb)")['id']
+    cid = coupon_campaign('COUPON5')
+    closed = coupon_campaign('CLOSED5')
+    expired = coupon_campaign('EXPIRED5')
+    query(f"UPDATE benefit_definitions SET active=false WHERE id={closed}; UPDATE benefit_definitions SET expires_at=now()-interval '1 day' WHERE id={expired}")
+    def claim(token='token-6', code='COUPON5', key=None):
+        return f"SELECT r6_claim_coupon('{token}','{code}','{key or uuid4()}')"
+    for code, error in [('WRONG5','P6D01'), ('CLOSED5','P6D02'), ('EXPIRED5','P6D03')]:
+        deny(claim(code=code), error)
+    deny(claim(token='kiosk'), '42501')
+    deny(claim(token='revoked'), '42501')
+    claim_key = uuid4()
+    receipt = read(claim(code=' coupon5 ', key=claim_key))
+    leaf = receipt['couponId']
+    assert read(claim(key=claim_key)) == receipt
+    deny(claim(code='WRONG5', key=claim_key), '22023')
+    deny(claim(), 'P6D04')
+    deny(claim(token='token-7'), 'P6D05')
+    assert scalar(f'SELECT campaign_issued FROM benefit_definitions WHERE id={cid}') == '1'
+    assert scalar(f'SELECT member_id=6 AND activated_at IS NULL AND used_count=0 FROM coupons WHERE id={leaf}') == 't'
+    assert read("SELECT r6_checkout_coupon_options(6,'token-6')") == []
+    assert read(f"SELECT r6_activate_coupon('token-6',{leaf})")['couponId'] == leaf
+    assert read("SELECT r6_checkout_coupon_options(6,'token-6')")[0]['id'] == leaf
+    print('PASS: coupon code claim without an existing package; specific rejection reasons, quota, retry and checkout after activation', flush=True)
+
+    apply('20261213_R6_trainer_referral_codes')
+    referral_payload = json.dumps(dict(kind='PROMO', title='Trainer', code='PT-BOB', discountType='FIXED',
+                                      discountValue=0, minSatang=0, maxSatang=None, maxDiscountSatang=None,
+                                      usageLimit=100, expiresAt='2099-01-01T00:00:00Z'))
+    def referral_create(token):
+        return f"SELECT r6_create_scoped_promo('{token}',gen_random_uuid(),$p${referral_payload}$p$::jsonb)"
+    def referral_counts(token='token-2'):
+        return read(f"SELECT real_benefits_admin_action('{token}','list',NULL,'{{}}'::jsonb)->'referralCounts'")
+    deny(referral_create('token-1'), '42501')
+    assert read(referral_create('token-2'))['discount_value'] == 0
+    assert referral_counts('token-1') is None
+    assert referral_counts() == {'PT-BOB': 0}
+    ref_order = read(shared_order(8, code='PT-BOB', package=1, version=1))
+    assert ref_order['amount_satang'] == ref_order['subtotal_satang'] == 9000 and ref_order['discount_satang'] == 0
+    assert ref_order['promo_code'] == 'PT-BOB' and referral_counts() == {'PT-BOB': 0}
+    deny(shared_order(8, code='PT-BOB', package=1, version=1), 'P0001')
+    assert read(shared_order(9, code='PT-BOB', package=1, version=1))['amount_satang'] == 9000
+    # Reuse verified settlement fixture, but settle an already-created referral order.
+    settle = 'CREATE FUNCTION test_settle' + seed.split('CREATE FUNCTION test_settle', 1)[1]
+    query(settle.replace('test_settle(mid integer, pkg integer DEFAULT 1)', 'test_settle_referral(mid integer, oid uuid)')
+          .replace('o:=test_buy(mid,pkg);', 'SELECT * INTO o FROM package_payment_orders WHERE id=oid;'))
+    query('INSERT INTO r4_online_private.reader_cutover VALUES (1) ON CONFLICT DO NOTHING;')
+    query(f"SELECT test_settle_referral(8,'{ref_order['id']}');")
+    assert referral_counts() == {'PT-BOB': 1}
+    deny(shared_order(8, code='PT-BOB', package=1, version=1), 'P0001')
+    query(f"SELECT r4_online_private.cancel_online_order('token-2','{ref_order['id']}',gen_random_uuid(),9000,'Synthetic full refund',true);")
+    assert referral_counts() == {'PT-BOB': 0}
+    print('PASS: Owner-only trainer referral; full price, once per account, not counted until PAID and removed on cancellation', flush=True)
+
 
 if __name__ == '__main__':
     runner.exercise = exercise

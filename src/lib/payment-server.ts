@@ -26,6 +26,7 @@ export type PaymentOrder = {
   membership_expires_at: string | null; points_earned: number;
   checkout_coupon_snapshot?: { title: string; kind: "DISCOUNT" | "POINTS" } | null;
   checkout_coupon_points?: number;
+  promo_snapshot?: { code?: string; discountType?: string; discountValue?: number } | null;
 };
 
 function receiverConfig(): Receiver {
@@ -44,6 +45,7 @@ export function publicOrder(order: PaymentOrder) {
     createdAt: order.created_at, expiresAt: order.expires_at, uploadDeadline: order.upload_deadline, status: order.status, paidAt: order.paid_at,
         confirmedAt: order.confirmed_at, rejectionReason: order.rejection_reason, readiness: paymentReadiness(process.env),
     membershipExpiresAt: order.membership_expires_at, pointsEarned: order.points_earned,
+    referralCode: order.promo_snapshot?.discountType === "FIXED" && order.promo_snapshot.discountValue === 0 ? order.promo_snapshot.code : undefined,
     checkoutCoupon: order.checkout_coupon_snapshot ? { title: order.checkout_coupon_snapshot.title,
       kind: order.checkout_coupon_snapshot.kind, points: order.checkout_coupon_points ?? 0 } : null,
     qrPayload: paymentReadiness(process.env).transfersEnabled && order.status === "PENDING" && Date.parse(order.expires_at) > Date.now() ? generatePromptPayPayload(order.receiver_snapshot.promptpay, order.amount_satang / 100) : null };
@@ -101,8 +103,12 @@ export async function createOrder(request: Request) {
     if ((error as { code?: string } | null)?.code === "P6C02") return json({ error: "ใช้คูปองกับแพ็กเกจนี้ไม่ได้ ยอดโอนหลังหักส่วนลดต้องมากกว่า 0 บาท" }, 409);
     if ((error as { message?: string }).message === "Stale catalog version") return json({ code: "PACKAGE_CATALOG_CHANGED", error: "แพ็กเกจมีการเปลี่ยนราคา/สิทธิ์แล้ว กรุณาปิดหน้าต่างและโหลดแพ็กเกจใหม่ก่อนยืนยัน" }, 409);
     const msg = (error as { message?: string } | null)?.message ?? "";
-    if (/Promo unavailable|Promo not assigned|Minimum order|Promo quota|Promo expired/i.test(msg)) {
-      return json({ error: "ใช้โค้ดส่วนลดนี้ไม่ได้ (โค้ดอาจถูกปิด หมดอายุ ยังไม่ได้มอบหมายให้บัญชีนี้ หรือไม่ตรงเงื่อนไขยอดซื้อ/แพ็กเกจ)" }, 409);
+    if (msg === "Promo already used or reserved" || msg === "Assignment already reserved or consumed") {
+      return json({ error: "บัญชีนี้ใช้โค้ดนี้ไปแล้ว หรือมีคำสั่งซื้อเดิมที่จองโค้ดอยู่" }, 409);
+    }
+    if (/Promo quota/i.test(msg)) return json({ error: "โควตาการใช้โค้ดนี้เต็มแล้ว" }, 409);
+    if (/Promo unavailable|Promo not assigned|Minimum order|Promo expired|Invalid discount/i.test(msg)) {
+      return json({ error: "ใช้โค้ดส่วนลดนี้ไม่ได้ กรุณาตรวจรหัส วันหมดอายุ ยอดซื้อ และแพ็กเกจที่ร่วมรายการ" }, 409);
     }
     return json({ error: "สร้างคำสั่งซื้อไม่ได้ กรุณาโหลดรายการค้างก่อน (อาจมีรายการค้าง/โควตาเต็ม/ระบบยังไม่พร้อม)" }, 409);
   }

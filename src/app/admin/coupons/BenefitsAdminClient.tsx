@@ -9,8 +9,8 @@ type Definition = { id: number; kind: string; title: string; coupon_type: string
 type Assignment = { id: number; definition_id: number; member_code: string; full_name: string; coupon_id: number | null; cancelled_at: string | null };
 type Coupon = { id: number; member_code: string; full_name: string; type: string; source: string | null; title: string; status: string; total_quota: number; used_count: number; expire_date: string | null; campaign_expires_at?: string | null; activated_at?: string | null; activation_status?: string | null };
 type Audit = { actor_id: number; action: string; request_key: string; created_at: string; result: unknown };
-type PromoOrder = { order_id: string; assignment_id: number; actor_id: number; promo_code: string; status: string; amount_satang: number; discount_satang: number; upload_deadline: string };
-type Data = { definitions: Definition[]; assignments: Assignment[]; coupons: Coupon[]; audit: Audit[]; promoOrders: PromoOrder[]; couponActivationReady?: boolean; grantTargetingReady?: boolean; couponCampaignReady?: boolean; checkoutCampaignReady?: boolean };
+type PromoOrder = { order_id: string; assignment_id: number | null; actor_id: number; promo_code: string; status: string; amount_satang: number; discount_satang: number; upload_deadline: string };
+type Data = { definitions: Definition[]; assignments: Assignment[]; coupons: Coupon[]; audit: Audit[]; promoOrders: PromoOrder[]; referralCounts?: Record<string, number> | null; couponActivationReady?: boolean; grantTargetingReady?: boolean; couponCampaignReady?: boolean; checkoutCampaignReady?: boolean };
 type PackageOption = { id: number; name: string };
 type Pending = { action: string; body: Record<string, unknown> };
 const recipientGroups = { ALL: "ทุกแพ็กเกจที่ยังมีสิทธิ์และตรวจสอบได้", "1": "รายวัน", "30": "1 เดือน", "90": "3 เดือน", "180": "6 เดือน", "365": "12 เดือน" } as const;
@@ -34,7 +34,7 @@ export default function BenefitsAdminClient({ kind }: { kind: "COUPON" | "PROMO"
   const [historyRefresh, setHistoryRefresh] = useState(0);
   const [couponKind, setCouponKind] = useState("FRIEND_PASS");
   const [discountUnit, setDiscountUnit] = useState<"SATANG" | "PERCENT">("SATANG");
-  const [promoDiscountType, setPromoDiscountType] = useState<"FIXED" | "PERCENT">("FIXED");
+  const [promoDiscountType, setPromoDiscountType] = useState<"FIXED" | "PERCENT" | "REFERRAL">("FIXED");
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [grantPreview, setGrantPreview] = useState<GrantPreview | null>(null);
@@ -124,6 +124,7 @@ export default function BenefitsAdminClient({ kind }: { kind: "COUPON" | "PROMO"
   const checkoutCapUnit = checkoutUnit === "POINTS" ? "แต้ม" : "สตางค์";
   const definitions = data?.definitions.filter(d => d.kind === kind) ?? [];
   const definitionIds = new Set(definitions.map(d => d.id));
+  const legacyCouponDefinitions = definitions.filter(d => d.active && !d.campaign_code);
   const legacyAssignments = <section className="space-y-2"><h2 className="font-bold">การมอบหมาย (ล่าสุด 500 รายการรวม)</h2>
     {data?.assignments.filter(a => definitionIds.has(a.definition_id)).map(a => <div className="border rounded p-3 flex flex-wrap gap-3" key={a.id}>
       <span>#{a.id} นิยาม #{a.definition_id} · {a.member_code} {a.full_name} · {a.coupon_id ? `คูปอง #${a.coupon_id}` : "โปรสำหรับ payment quote"} · {a.cancelled_at ? "ยกเลิกแล้ว" : "มอบหมายแล้ว"}</span>
@@ -132,7 +133,7 @@ export default function BenefitsAdminClient({ kind }: { kind: "COUPON" | "PROMO"
   </section>;
   return <main className="p-6 space-y-6 max-w-6xl mx-auto">
     <h1 className="text-2xl font-bold">{kind === "COUPON" ? "จัดการคูปองจริง" : "จัดการโปรโมโค้ดจริง"}</h1>
-    <p className="text-sm">{kind === "COUPON" ? "ใช้ coupons จริง • welcome/FREE_ENTRY ใช้ผ่าน kiosk เท่านั้น • วันแถมต้องมีสมาชิก ACTIVE ที่ยังไม่หมดอายุ • friend pass บันทึกผู้เข้าใช้แยก ไม่เพิ่มสิทธิ์สมาชิกแบบชำระเงิน" : "โปรต้องมอบหมายให้สมาชิกก่อนใช้ได้หนึ่งครั้ง • FIXED ใช้หน่วยบาท (ระบบแปลงเป็นสตางค์อัตโนมัติ), PERCENT ใช้ % • เชื่อมยอด order จริงและจองโควตาระหว่างรอตรวจสลิป ไม่ยืนยันการชำระจากหน้านี้"}</p>
+    <p className="text-sm">{kind === "COUPON" ? "ใช้ coupons จริง • welcome/FREE_ENTRY ใช้ผ่าน kiosk เท่านั้น • วันแถมต้องมีสมาชิก ACTIVE ที่ยังไม่หมดอายุ • friend pass บันทึกผู้เข้าใช้แยก ไม่เพิ่มสิทธิ์สมาชิกแบบชำระเงิน" : "เปิดโปรแล้วส่งรหัสให้สมาชิกได้เลย ไม่ต้องมอบหมายเป็นรายคน • ใช้ได้หนึ่งครั้งต่อบัญชีตามเงื่อนไขและโควตาของโปร"}</p>
     {error && <p role="alert" className="text-red-500">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {pending && <div className="border rounded p-3">ยังเก็บ requestKey เดิมไว้ ป้องกันทำรายการซ้ำ <button className={button} disabled={busy} onClick={() => void send(pending)}>ลองคำขอเดิมอีกครั้ง</button></div>}
@@ -149,15 +150,16 @@ export default function BenefitsAdminClient({ kind }: { kind: "COUPON" | "PROMO"
         const duration = get("activationDurationMinutes");
         const eligible = f.getAll("eligiblePackageIds").map(Number);
         if (kind === "PROMO") {
-          const promoType = get("discountType") === "PERCENT" ? "PERCENT" : "FIXED";
+          const referral = promoDiscountType === "REFERRAL";
+          const promoType = promoDiscountType === "PERCENT" ? "PERCENT" : "FIXED";
           const rawDiscount = Number(get("discountValue"));
-          const discountValue = promoType === "FIXED" ? bahtToSatang(get("discountValue")) : Math.round(rawDiscount * 100) / 100;
+          const discountValue = referral ? 0 : promoType === "FIXED" ? bahtToSatang(get("discountValue")) : Math.round(rawDiscount * 100) / 100;
           const validPercent = promoType === "PERCENT"
             && Number.isFinite(rawDiscount)
             && Math.abs(rawDiscount * 100 - Math.round(rawDiscount * 100)) < 1e-6
             && discountValue >= 0.01
             && discountValue <= 100;
-          const validFixed = promoType === "FIXED" && Number.isInteger(discountValue) && discountValue >= 1 && discountValue <= 100000000;
+          const validFixed = promoType === "FIXED" && Number.isInteger(discountValue) && discountValue >= (referral ? 0 : 1) && discountValue <= 100000000;
           const minSatang = bahtToSatang(get("minBaht"));
           const maxSatang = get("maxBaht") !== "" ? bahtToSatang(get("maxBaht")) : null;
           const maxDiscountSatang = get("maxDiscountBaht") !== "" ? bahtToSatang(get("maxDiscountBaht")) : null;
@@ -171,7 +173,7 @@ export default function BenefitsAdminClient({ kind }: { kind: "COUPON" | "PROMO"
             setError("ยอดสูงสุดต้องไม่ต่ำกว่ายอดขั้นต่ำ และเลือกได้ไม่เกิน 100 แพ็กเกจ");
             return;
           }
-          mutate("create", { kind, title: get("title"), code: get("code"), discountType: promoType, discountValue, minSatang, maxDiscountSatang, usageLimit: Number(get("usageLimit")), expiresAt, ...(get("promoDescription").trim() ? { promoDescription: get("promoDescription").trim() } : {}), ...(get("promoRecipientLimit") ? { promoRecipientLimit: Number(get("promoRecipientLimit")) } : {}), ...(maxSatang !== null ? { maxSatang } : {}), ...(eligible.length ? { eligiblePackageIds: eligible } : {}) });
+          mutate("create", { kind, title: get("title"), code: get("code"), discountType: promoType, discountValue, minSatang, maxDiscountSatang, usageLimit: Number(get("usageLimit")), expiresAt, ...(get("promoDescription").trim() ? { promoDescription: get("promoDescription").trim() } : {}), ...(maxSatang !== null ? { maxSatang } : {}), ...(eligible.length ? { eligiblePackageIds: eligible } : {}) });
           return;
         }
         if (kind === "COUPON" && data?.couponCampaignReady) {
@@ -217,7 +219,8 @@ export default function BenefitsAdminClient({ kind }: { kind: "COUPON" | "PROMO"
           <label>ครั้งต่อใบ{couponKind === "EXTRA_DAYS" ? <input className={field} name="quota" value={1} readOnly /> : <input className={field} name="quota" type="number" min={1} max={100} defaultValue={1} required />}</label>
           {couponKind === "EXTRA_DAYS" && <label>วันแถม<input className={field} name="bonusDays" type="number" min={1} max={365} defaultValue={1} required /></label>}
           {data?.couponCampaignReady && <>
-            <label>โค้ดนิยาม<input className={field} name="campaignCode" pattern="[A-Za-z0-9_\-]{3,40}" required /></label>
+            <p className="text-sm md:col-span-2">ส่งรหัสแคมเปญให้ลูกค้ากรอกในกระเป๋าคูปองได้เลย ไม่ต้องเลือกสมาชิก</p>
+            <label>รหัสแคมเปญสำหรับส่งให้ลูกค้า<input className={field} name="campaignCode" pattern="[A-Za-z0-9_\-]{3,40}" required /></label>
             <label>จำนวนใบต่อคน<input className={field} name="perMember" type="number" min={1} max={100} defaultValue={1} required /></label>
             <label>จำนวนใบรวม (ใบที่ยกเลิกยังนับ)<input className={field} name="total" type="number" min={1} max={1000000} defaultValue={1} required /></label>
             <label>{checkoutCampaign ? "รายละเอียดแคมเปญ" : "รายละเอียด/สิ่งที่ส่งมอบ"}<textarea className={field} name="description" maxLength={500} required /></label>
@@ -227,8 +230,8 @@ export default function BenefitsAdminClient({ kind }: { kind: "COUPON" | "PROMO"
                     {data && !data.couponActivationReady && <p role="status">ยังสร้างคูปองแบบเปิดใช้ไม่ได้: ฐานข้อมูลยังไม่รองรับ R6</p>}
         </> : <>
           <label>โค้ด<input className={field} name="code" pattern="[A-Za-z0-9_-]{3,40}" required /></label>
-          <label>ประเภท<select className={field} name="discountType" value={promoDiscountType} onChange={event => setPromoDiscountType(event.target.value === "PERCENT" ? "PERCENT" : "FIXED")}><option value="FIXED">บาท</option><option value="PERCENT">เปอร์เซ็นต์ (%)</option></select></label>
-          <label>{promoDiscountType === "FIXED" ? "มูลค่าส่วนลด (บาท)" : "มูลค่าส่วนลด (%)"}<input key={promoDiscountType} className={field} name="discountValue" type="number" min={0.01} max={promoDiscountType === "FIXED" ? 1000000 : 100} step="0.01" required /></label>
+          <label>ประเภท<select className={field} name="discountType" value={promoDiscountType} onChange={event => setPromoDiscountType(event.target.value === "PERCENT" ? "PERCENT" : event.target.value === "REFERRAL" ? "REFERRAL" : "FIXED")}><option value="FIXED">บาท</option><option value="PERCENT">เปอร์เซ็นต์ (%)</option>{data?.referralCounts && <option value="REFERRAL">โค้ดแนะนำเทรนเนอร์ (ไม่ลดราคา)</option>}</select></label>
+          {promoDiscountType === "REFERRAL" ? <p className="text-sm">ลูกค้าจ่ายราคาเดิม ใช้ได้ 1 ครั้งต่อบัญชีต่อรหัส นับเฉพาะคำสั่งซื้อที่ชำระแล้วและไม่ถูกยกเลิก</p> : <label>{promoDiscountType === "FIXED" ? "มูลค่าส่วนลด (บาท)" : "มูลค่าส่วนลด (%)"}<input key={promoDiscountType} className={field} name="discountValue" type="number" min={0.01} max={promoDiscountType === "FIXED" ? 1000000 : 100} step="0.01" required /></label>}
           <label>ยอดขั้นต่ำ (บาท)<input className={field} name="minBaht" type="number" min={0} max={1000000} step="0.01" defaultValue={0} required /></label>
           <label>ยอดซื้อสูงสุดก่อนลด (บาท, เว้นว่าง = ไม่จำกัด)<input className={field} name="maxBaht" type="number" min={0} max={1000000} step="0.01" /></label>
           <fieldset className="md:col-span-2" aria-describedby="promo-package-policy">
@@ -238,35 +241,36 @@ export default function BenefitsAdminClient({ kind }: { kind: "COUPON" | "PROMO"
             {packages?.length === 0 && <p>ไม่มีแพ็กเกจที่เปิดขาย</p>}
             {packages?.map(p => <label className="block" key={p.id}><input type="checkbox" name="eligiblePackageIds" value={p.id} /> #{p.id} {p.name}</label>)}
           </fieldset>
-          <label>ลดสูงสุด (บาท, เว้นว่างได้)<input className={field} name="maxDiscountBaht" type="number" min={0.01} max={1000000} step="0.01" /></label>
+          {promoDiscountType !== "REFERRAL" && <label>ลดสูงสุด (บาท, เว้นว่างได้)<input className={field} name="maxDiscountBaht" type="number" min={0.01} max={1000000} step="0.01" /></label>}
           <label>รายละเอียดโปรโมโค้ด<textarea className={field} name="promoDescription" maxLength={500} /></label>
-                    <label>โควตาจำนวนผู้รับตลอดอายุโปร (เว้นว่าง = ไม่จำกัด, ยกเลิกแล้วยังนับ)<input className={field} name="promoRecipientLimit" type="number" min={1} max={1000000} step={1} /></label>
-                    <label>โควตาการใช้รวม (รวมรายการจอง)<input className={field} name="usageLimit" type="number" min={1} max={1000000} defaultValue={1} required /></label>
+
+                    <label>โควตาการใช้รวม (รวมรายการจอง)<input className={field} name="usageLimit" type="number" min={1} max={1000000} key={promoDiscountType === "REFERRAL" ? "referral" : "discount"} defaultValue={promoDiscountType === "REFERRAL" ? 1000000 : 1} required /></label>
         </>}
         <button className={button} type="submit" disabled={kind === "COUPON" ? !data?.couponActivationReady || (checkoutCampaign && !checkoutReady) : !packages}>สร้าง</button>
       </form>
       <section className="space-y-2"><h2 className="font-bold">นิยาม ({definitions.length})</h2>
         {definitions.map(d => <div className="border rounded p-3 flex flex-wrap gap-3 items-center" key={d.id}>
-          <span>#{d.id} {d.title} · {d.campaign_code || d.code || d.coupon_type} · {d.active ? "เปิด" : "ปิด"} · หมดอายุ {date(d.expires_at, d.kind === "COUPON" ? bangkok : undefined)} {d.requires_activation && `· ต้องเปิดใช้ · ${d.activation_duration_minutes == null ? "ไม่มีเวลาจำกัดเพิ่ม" : `${d.activation_duration_minutes || 10} นาทีหลังเปิดใช้`}`} {d.kind === "PROMO" && `· ${d.discount_type === "FIXED" ? `ลด ${baht(d.discount_value)}` : `ลด ${d.discount_value}%`} / โควตา ${d.usage_limit}`}</span>
+          <span>#{d.id} {d.title} · {d.campaign_code || d.code || d.coupon_type} · {d.active ? "เปิด" : "ปิด"} · หมดอายุ {date(d.expires_at, d.kind === "COUPON" ? bangkok : undefined)} {d.requires_activation && `· ต้องเปิดใช้ · ${d.activation_duration_minutes == null ? "ไม่มีเวลาจำกัดเพิ่ม" : `${d.activation_duration_minutes || 10} นาทีหลังเปิดใช้`}`} {d.kind === "PROMO" && `· ${d.discount_type === "FIXED" ? (Number(d.discount_value) === 0 ? "โค้ดแนะนำเทรนเนอร์" : `ลด ${baht(d.discount_value)}`) : `ลด ${d.discount_value}%`} / โควตา ${d.usage_limit}`}</span>
+          {d.kind === "PROMO" && d.code && data?.referralCounts && Object.hasOwn(data.referralCounts, d.code) && <span className="font-bold">ชำระสำเร็จ ไม่ถูกยกเลิก: {data.referralCounts[d.code].toLocaleString("th-TH")} ครั้ง</span>}
           {d.campaign_code && <span>{d.campaign_kind && couponKinds[d.campaign_kind]} · {d.quota} ครั้ง/ใบ · {d.campaign_per_member} ใบ/คน · ออกแล้ว {d.campaign_issued}/{d.campaign_total} ใบ · {d.campaign_description}</span>}
           {d.checkout_unit && d.checkout_value != null && <span>ต่อครั้ง: {d.checkout_unit === "POINTS" ? `+${d.checkout_value} แต้ม` : d.checkout_unit === "PERCENT" ? `ลด ${d.checkout_value}%` : `ลด ${baht(d.checkout_value)}`} · เพดาน {d.checkout_cap == null ? "ไม่จำกัด" : d.checkout_unit === "POINTS" ? `${d.checkout_cap} แต้ม` : baht(d.checkout_cap)}</span>}
-          {d.kind === "PROMO" && <span>เพดานส่วนลด {d.max_discount_satang == null ? "ไม่จำกัด" : baht(d.max_discount_satang)} · โควตาผู้รับ {d.promo_recipient_limit ?? "ไม่จำกัด"}{d.promo_description && ` · ${d.promo_description}`}</span>}
+          {d.kind === "PROMO" && <span>เพดานส่วนลด {d.max_discount_satang == null ? "ไม่จำกัด" : baht(d.max_discount_satang)}{d.promo_description && ` · ${d.promo_description}`}</span>}
           {d.kind === "PROMO" && <span>ยอดก่อนลด {baht(d.min_satang ?? 0)}–{d.max_satang == null ? "ไม่จำกัด" : baht(d.max_satang)} · {d.eligible_package_ids?.map(id => {
             const pkg = packages?.find(p => p.id === id);
             return pkg ? `#${id} ${pkg.name}` : `#${id}`;
           }).join(", ") ?? "ทุกแพ็กเกจ"}</span>}
-          <button className={button} disabled={!d.active} onClick={() => mutate("deactivate", { definitionId: d.id })}>ปิดรับมอบหมาย/ใช้โปรใหม่</button>
+          <button className={button} disabled={!d.active} onClick={() => mutate("deactivate", { definitionId: d.id })}>{kind === "PROMO" ? "ปิดการใช้โค้ด" : "ปิดรับมอบหมาย/ใช้โปรใหม่"}</button>
         </div>)}
       </section>
-      <section id={kind === "COUPON" ? couponRecipientAnchor : undefined} className="scroll-mt-20 border rounded p-4 space-y-3">
-        <h2 className="font-bold">มอบหมายตามแพ็กเกจปัจจุบัน</h2>
+      {kind === "COUPON" && legacyCouponDefinitions.length > 0 && <section id={couponRecipientAnchor} className="scroll-mt-20 border rounded p-4 space-y-3">
+        <h2 className="font-bold">มอบหมายคูปองเดิมที่ไม่มีรหัสแคมเปญ</h2>
         <p className="text-sm">เลือกทีละคน ระบบรับเฉพาะสิทธิ์ออนไลน์ที่พิสูจน์ได้จากรายการ PAID เดี่ยว ไม่แจกอัตโนมัติ และไม่เปลี่ยนสิทธิ์ที่เคยแจก</p>
         {data && !data.grantTargetingReady && <p role="status">ยังมอบหมายใหม่ไม่ได้: ฐานข้อมูลยังไม่รองรับการตรวจกลุ่มผู้รับ R6</p>}
         <form className="flex flex-wrap gap-3" onChange={() => setGrantPreview(null)} onSubmit={event => {
           event.preventDefault(); const f = new FormData(event.currentTarget);
           void previewGrant({ definitionId: Number(f.get("definitionId")), memberCode: String(f.get("memberCode") ?? "").trim(), recipientGroup: String(f.get("recipientGroup")) });
         }}>
-          <label>นิยาม<select className={field} name="definitionId" required defaultValue=""><option value="" disabled>เลือก</option>{definitions.filter(d => d.active).map(d => <option key={d.id} value={d.id}>#{d.id} {d.title}</option>)}</select></label>
+          <label>นิยาม<select className={field} name="definitionId" required defaultValue=""><option value="" disabled>เลือก</option>{legacyCouponDefinitions.map(d => <option key={d.id} value={d.id}>#{d.id} {d.title}</option>)}</select></label>
           <label>กลุ่มแพ็กเกจ<select className={field} name="recipientGroup" required defaultValue=""><option value="" disabled>เลือกกลุ่ม</option>{Object.entries(recipientGroups).map(([group, label]) => <option key={group} value={group}>{label}</option>)}</select></label>
           <label>พิมพ์หรือสแกนรหัส BLU / CARD<input ref={recipientInput} className={field} name="memberCode" required maxLength={100} autoComplete="off" /></label>
           <button type="submit" disabled={!data?.grantTargetingReady} className={button}>ตรวจสอบผู้รับ</button>
@@ -279,12 +283,8 @@ export default function BenefitsAdminClient({ kind }: { kind: "COUPON" | "PROMO"
             mutate("grant", { definitionId, memberCode, recipientGroup, proof });
           }}>ยืนยันมอบหมายให้ผู้รับนี้</button>
         </div>}
-      </section>
-      {kind === "PROMO" ? <R6PromoHistory staff refresh={historyRefresh} fallback={legacyAssignments} actions={row =>
-        !["USED", "RESERVED", "CANCELLED"].includes(row.status) && <button type="button" className={button} onClick={() => {
-          if (confirm("ยกเลิกสิทธิ์ที่ยังไม่ใช้?")) mutate("cancel", { assignmentId: row.id });
-        }}>ยกเลิกสิทธิ์นี้</button>
-      } /> : !data?.couponCampaignReady && legacyAssignments}
+      </section>}
+      {kind === "PROMO" ? <R6PromoHistory staff refresh={historyRefresh} /> : !data?.couponCampaignReady && legacyAssignments}
       {kind === "COUPON" && <section className="space-y-2">
         {data?.couponCampaignReady ? <R6CouponHistory staff refresh={historyRefresh} actions={row => {
           const assignmentId = row.assignment_id;
@@ -306,7 +306,7 @@ export default function BenefitsAdminClient({ kind }: { kind: "COUPON" | "PROMO"
         </form>
       </section>}
     </fieldset>
-    {kind === "PROMO" && <section className="space-y-2"><h2 className="font-bold">โปรใน payment orders จริง (ล่าสุด 500 รายการ)</h2><p className="text-sm">PENDING = จอง/รอตรวจ (ไม่ใช่ชำระแล้ว), PAID = ระบบชำระเงินยืนยัน, REJECTED = ไม่ใช้สิทธิ์</p>{data?.promoOrders.map(o => <div className="border rounded p-3" key={o.order_id}>{o.promo_code} · assignment #{o.assignment_id} · actor #{o.actor_id} · {o.status} · ลด {o.discount_satang / 100} บาท · ยอด {o.amount_satang / 100} บาท · deadline {date(o.upload_deadline)}<p className="text-xs break-all">{o.order_id}</p></div>)}</section>}
+    {kind === "PROMO" && <section className="space-y-2"><h2 className="font-bold">โปรใน payment orders จริง (ล่าสุด 500 รายการ)</h2><p className="text-sm">PENDING = จอง/รอตรวจ (ไม่ใช่ชำระแล้ว), PAID = ระบบชำระเงินยืนยัน, REJECTED = ไม่ใช้สิทธิ์</p>{data?.promoOrders.map(o => <div className="border rounded p-3" key={o.order_id}>{o.promo_code} · {o.assignment_id === null ? "กรอกรหัส" : `มอบหมายเดิม #${o.assignment_id}`} · สมาชิก #{o.actor_id} · {o.status} · ลด {o.discount_satang / 100} บาท · ยอด {o.amount_satang / 100} บาท · deadline {date(o.upload_deadline)}<p className="text-xs break-all">{o.order_id}</p></div>)}</section>}
     <section><h2 className="font-bold">Audit ล่าสุด 100 รายการ</h2>{data?.audit.map(a => <details className="border-b p-2" key={`${a.actor_id}:${a.request_key}`}><summary>{date(a.created_at)} · actor #{a.actor_id} · {a.action}</summary><pre className="text-xs whitespace-pre-wrap">{JSON.stringify(a, null, 2)}</pre></details>)}</section>
   </main>;
 }
