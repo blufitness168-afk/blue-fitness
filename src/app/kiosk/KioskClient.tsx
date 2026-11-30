@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { User } from "lucide-react";
 import PasswordInput from "@/components/PasswordInput";
 
-type Result = { ok?: boolean; reason?: string; error?: string; member?: { name: string; photo: string | null } };
+type Result = { ok?: boolean; reason?: string; error?: string; member?: { name: string; photo: string | null }; diagnostic?: string };
 type Scan = { code: string; requestKey: string; direction?: "AUTO" };
 const messages: Record<string, string> = {
   EXIT: "บันทึกออกแล้ว • ขอบคุณที่ใช้บริการ", ALREADY_IN: "มีรายการเข้าอยู่แล้ว กรุณาติดต่อพนักงาน",
@@ -52,14 +52,38 @@ export default function KioskClient({ expiresAt }: { expiresAt: string }) {
   async function scan(payload: Scan) {
     if (busy.current || expired) return;
     busy.current = true; setWorking(true); setPending(payload);
+    const started = new Date();
+    const startedTick = performance.now();
+    let signal: AbortSignal | undefined;
+    let response: Response | undefined;
+    const failure = (error: string, retry = true) => {
+      const edgeId = response?.headers.get("x-vercel-id");
+      setResult({ error: retry ? `${error} — กด “ลองคำขอเดิม” เพื่อยืนยันผล ห้ามสแกนใหม่` : error,
+        diagnostic: [started.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", hour12: false }),
+          `POST /api/kiosk/scan`, `HTTP ${response?.status ?? "—"}`, `${Math.round(performance.now() - startedTick)} ms`,
+          `Request key: ${payload.requestKey}`, ...(edgeId ? [`Vercel ID: ${edgeId}`] : [])].join(" · ") });
+    };
     try {
-      const response = await fetch("/api/kiosk/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(12000) });
-      const data: Result = await response.json();
-      if (response.status === 401) { setExpired(true); setPending(null); }
-      else if (response.status < 500) { setPending(null); last.current.set(payload.code, Date.now()); }
-      setResult(data);
-    } catch { setResult({ error: "เครือข่ายขัดข้อง กด ‘ลองคำขอเดิม’ เพื่อยืนยันผล ห้ามสแกนใหม่" }); }
-    finally { busy.current = false; setWorking(false); }
+      signal = AbortSignal.timeout(12000);
+      response = await fetch("/api/kiosk/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal });
+      const data: Result | null = await response.json();
+      if (!data || (typeof data.ok !== "boolean" && typeof data.error !== "string")) {
+        failure("เซิร์ฟเวอร์ตอบ JSON แต่ไม่มีผลสแกนในรูปแบบที่ระบบรู้จัก");
+      } else if (response.status === 401) {
+        setExpired(true); setPending(null);
+      } else if (response.status >= 500) {
+        failure(`เซิร์ฟเวอร์ตอบข้อผิดพลาด${data.error ? `: ${data.error}` : ""}`);
+      } else {
+        setPending(null); last.current.set(payload.code, Date.now());
+        if (data.error) failure(data.error, false); else setResult(data);
+      }
+    } catch (error) {
+      if (signal?.aborted) failure(response ? "ได้รับ HTTP แล้ว แต่อ่านคำตอบไม่เสร็จภายใน 12 วินาที" : "รอการตอบกลับจากเซิร์ฟเวอร์เกิน 12 วินาที ยังไม่ได้รับ HTTP");
+      else if (response) failure(error instanceof SyntaxError ? "ได้รับ HTTP แต่คำตอบไม่ใช่ JSON" : "ได้รับ HTTP แต่อ่านข้อมูลคำตอบไม่สำเร็จ");
+      else if (!signal) failure("เบราว์เซอร์เริ่มส่งคำขอไม่ได้ กรุณาอัปเดต Chrome");
+      else if (!navigator.onLine) failure("เบราว์เซอร์แจ้งว่าเครื่องออฟไลน์ ยังไม่ได้รับ HTTP");
+      else failure("ส่งคำขอสแกนไม่สำเร็จ: เบราว์เซอร์ไม่ได้รับ HTTP แต่ไม่แจ้งว่าเครื่องออฟไลน์");
+    } finally { busy.current = false; setWorking(false); }
   }
   async function leave() {
     if (busy.current) return;
@@ -118,6 +142,7 @@ export default function KioskClient({ expiresAt }: { expiresAt: string }) {
       <section aria-live="polite" role="status" className={`my-8 p-8 rounded-xl text-3xl ${statusBg}`}>
         {result?.member && <p className="mb-3 font-bold">{result.member.name}</p>}
         {result ? result.error || messages[result.reason || ""] || "กรุณาติดต่อพนักงาน" : "ยินดีต้อนรับ กรุณาสแกน"}
+        {result?.diagnostic && <p className="mt-3 break-words font-mono text-sm">{result.diagnostic}</p>}
       </section>
       {pending && <button disabled={working} onClick={() => void scan(pending)} className="p-4 border rounded-xl">ลองคำขอเดิม</button>}
       {exit ? <form className="mx-auto max-w-sm mt-8" onSubmit={e => { e.preventDefault(); void leave(); }}>
