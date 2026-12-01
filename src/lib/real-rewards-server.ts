@@ -155,7 +155,7 @@ export async function rewardsAction(request: Request, action: string) {
     }
     if (!body || typeof body.requestKey !== "string" || !uuid.test(body.requestKey)) return json({ error: "ต้องระบุ requestKey UUID และ JSON จากเว็บไซต์เดียวกัน" }, 400);
     const payload = rewardPayload(action, body);
-    if (!payload) return json({ error: "ข้อมูลไม่ถูกต้อง" }, 400);
+    if (!payload) return json({ error: action === "deliver" ? "รหัสรับของรางวัลไม่ถูกต้อง กรุณากรอกรหัสรับของ (BLU-RW-… หรือ UUID) หรือกดปุ่มเลือกรหัสจากตาราง ไม่ใช่รหัสสมาชิก" : "ข้อมูลไม่ถูกต้อง" }, 400);
     return json({ data: await execute(action, body.requestKey.toLowerCase(), payload) });
   } catch (error) {
     const code = (error as { code?: string }).code;

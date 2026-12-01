@@ -42,7 +42,7 @@ function PaymentForm({ pkg, onClose }: { pkg: PaymentPackage; onClose: () => voi
   const [loaded, setLoaded] = useState(false);
   const [ownerRecheckAvailable, setOwnerRecheckAvailable] = useState(false);
   const [ownerRecheckPrepared, setOwnerRecheckPrepared] = useState(false);
-  const [readiness, setReadiness] = useState({ transfersEnabled: false, blocker: RECEIVER_BLOCKER as string | null });
+  const [readiness, setReadiness] = useState<{ transfersEnabled: boolean; blocker: string | null } | null>(null);
   const [now, setNow] = useState(0);
   const lock = useRef(false);
   const requestKey = useRef<string | null>(null);
@@ -86,7 +86,8 @@ function PaymentForm({ pkg, onClose }: { pkg: PaymentPackage; onClose: () => voi
   }, []);
   const expired = !!order && now >= Date.parse(order.expiresAt);
   const uploadExpired = !!order && now >= Date.parse(order.uploadDeadline);
-  const transfersEnabled = (order?.readiness ?? readiness).transfersEnabled;
+  const resolvedReadiness = order?.readiness ?? readiness;
+  const transfersEnabled = resolvedReadiness?.transfersEnabled === true;
 
   useEffect(() => {
     let active = true;
@@ -194,7 +195,7 @@ function PaymentForm({ pkg, onClose }: { pkg: PaymentPackage; onClose: () => voi
       <p className="text-sm">{order?.package.name ?? pkg.name}</p>
       <p className="text-xs text-blu-steel">{(order?.package ?? pkg).timeSlot} • {(order?.package ?? pkg).durationDays} วัน</p>
       <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">บัญชีผู้รับทดสอบชั่วคราวที่ได้รับอนุญาต กรุณาตรวจชื่อผู้รับก่อนโอน • รูปสลิปจะส่งให้ EasySlip และอาจใช้โควตาบริการ • ตรวจผู้รับด้วย EasySlip v2 และบัญชีที่ลงทะเบียน เลขปิดบังหรือชื่ออย่างเดียวไม่ใช้อนุมัติ</p>
-      {!transfersEnabled && <p role="alert" className="rounded-xl bg-rose-100 p-3 text-sm font-bold">{(order?.readiness ?? readiness).blocker ?? RECEIVER_BLOCKER} ห้ามโอนเงินจริง หากเคยโอนแล้วให้ติดต่อเจ้าของ</p>}
+      {resolvedReadiness && !resolvedReadiness.transfersEnabled && <p role="alert" className="rounded-xl bg-rose-100 p-3 text-sm font-bold">{resolvedReadiness.blocker ?? RECEIVER_BLOCKER} ห้ามโอนเงินจริง หากเคยโอนแล้วให้ติดต่อเจ้าของ</p>}
       <div ref={feedback} className="scroll-mt-4">
         {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
         {notice && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm">{notice}</p>}

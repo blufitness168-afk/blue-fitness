@@ -113,6 +113,7 @@ export default function AdminRewardsPage() {
     {needsRetry && <div role="status"><p>ยังไม่ทราบผลคำขอ ห้ามเริ่มรายการใหม่จนกว่าจะตรวจสอบคำขอเดิม</p><button className={button} disabled={busy} onClick={() => void mutate()}>ลองคำขอเดิม</button></div>}
     <section className="space-y-3 rounded-2xl border bg-white p-5">
       <h2 className="text-lg font-bold">ส่งมอบรางวัล</h2>
+      <p className="text-xs text-blu-steel">กรอกรหัสรับของรางวัล (UUID หรือ BLU-RW-…) ที่ได้หลังจากสมาชิกกดแลกรางวัล หรือกดปุ่ม “เลือกรหัส” จากตารางด้านล่าง (หากต้องการค้นหาด้วยรหัสสมาชิก เช่น BLU-58 ให้ใช้ช่อง “รหัสสมาชิก” ด้านล่าง)</p>
       <form className="flex gap-2" onSubmit={event => { event.preventDefault(); if (window.confirm("ตรวจสอบรหัสและผู้รับแล้ว ยืนยันส่งมอบรางวัล?")) void mutate({ action: "deliver", body: { rewardCode: code.trim(), requestKey: crypto.randomUUID() } }); }}>
         <input aria-label="รหัสรับของ" className={input} required maxLength={50} value={code} onChange={event => setCode(event.target.value)} placeholder="UUID หรือ BLU-RW-…" disabled={disabled} />
         <button className={button} disabled={disabled}>ยืนยันส่งมอบ</button>
