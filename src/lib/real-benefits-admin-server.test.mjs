@@ -393,3 +393,28 @@ test('SQL integration: actual payment migrations + enum coupons, auth, atomic re
   await assert.rejects(call('list',{},randomUUID(),3), /Forbidden/);
  } finally { await db.close(); }
 });
+
+test('validation and DB errors include Thai field hints and deterministic debug codes without leaking values', async () => {
+ const previous = process.env.DATABASE_URL;
+ process.env.DATABASE_URL = 'isolated-mock-only';
+ try {
+  const api = load();
+  const base = { kind: 'PROMO', title: 'Launch', code: 'BLU111', discountType: 'PERCENT', discountValue: 9.1,
+    minSatang: 90000, maxDiscountSatang: null, usageLimit: 500, expiresAt: '2027-01-31T16:00:00.000Z', requestKey: randomUUID() };
+  const badUsage = await api.benefitsAdminAction(request({ ...base, usageLimit: 0 }), 'create');
+  assert.equal(badUsage.status, 400);
+  assert.match(badUsage.body.error, /โควตาการใช้รวม/);
+  assert.match(badUsage.body.error, /\[BEN-400-USAGE-/);
+  const badPct = await api.benefitsAdminAction(request({ ...base, discountValue: 9.123 }), 'create');
+  assert.equal(badPct.status, 400);
+  assert.match(badPct.body.error, /มูลค่าส่วนลด/);
+  assert.match(badPct.body.error, /\[BEN-400-DISC_VAL-/);
+  const extra = await api.benefitsAdminAction(request({ ...base, unexpectedSecretField: 'do-not-echo' }), 'create');
+  assert.equal(extra.status, 400);
+  assert.match(extra.body.error, /\[BEN-400-EXTRA_KEY\]/);
+  assert.equal(extra.body.error.includes('do-not-echo'), false);
+  const dup = await load(undefined, ['23505']).benefitsAdminAction(request(base), 'create');
+  assert.equal(dup.status, 409);
+  assert.match(dup.body.error, /\[BEN-409-23505\]/);
+ } finally { if (previous === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = previous; }
+});
