@@ -52,11 +52,17 @@ export async function requestRegistration(phone: string): Promise<{ ticket: stri
   return null;
 }
 
+export class OtpRequestError extends Error {
+  constructor(readonly reason: "PHONE_REGISTERED" | "QUOTA" | "SMS_CREDIT" | "SMS_TIMEOUT" | "SMS_RESPONSE" | "SMS_REJECTED" | "SMS_UNAVAILABLE") {
+    super(reason);
+  }
+}
+
 export async function sendOtp(phone: string, purpose: OtpPurpose): Promise<{ challengeId: string } | null> {
   const key = process.env.SMS_API_KEY;
   const secret = process.env.SMS_API_SECRET;
   const sender = process.env.SMS_SENDER_NAME;
-  if (!key || !secret || !sender) throw new Error("SMS unavailable");
+  if (!key || !secret || !sender) throw new OtpRequestError("SMS_UNAVAILABLE");
   const challengeId = randomBytes(16).toString("hex");
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const sql = sqlClient();
@@ -69,7 +75,7 @@ export async function sendOtp(phone: string, purpose: OtpPurpose): Promise<{ cha
         SELECT ${phone}, ${challengeId}, ${codeHash(challengeId, code)}, ${purpose}, (SELECT password_hash FROM members WHERE phone = ${phone}), now() + interval '5 minutes'
         WHERE ((${purpose} IN ('PASSWORD_SETUP', 'PASSWORD_RESET') AND EXISTS (SELECT 1 FROM members WHERE phone = ${phone} AND status <> 'SUSPENDED' AND ((${purpose} = 'PASSWORD_SETUP' AND password_hash IS NULL) OR (${purpose} = 'PASSWORD_RESET' AND password_hash IS NOT NULL))))
           OR (${purpose} = 'REGISTER' AND NOT EXISTS (SELECT 1 FROM members WHERE phone = ${phone})))
-          AND (SELECT count(*) FROM auth_otp_challenges WHERE phone = ${phone} AND created_at > now() - interval '1 minute') = 0
+          AND (${purpose} = 'REGISTER' OR (SELECT count(*) FROM auth_otp_challenges WHERE phone = ${phone} AND created_at > now() - interval '1 minute') = 0)
           AND (SELECT count(*) FROM auth_otp_challenges WHERE phone = ${phone} AND created_at > now() - interval '1 hour') < 3
           AND (SELECT count(*) FROM auth_otp_challenges WHERE phone = ${phone} AND created_at > now() - interval '1 day') < 10
           AND (SELECT count(*) FROM auth_otp_challenges WHERE created_at > now() - interval '1 hour') < 3000
@@ -81,7 +87,11 @@ export async function sendOtp(phone: string, purpose: OtpPurpose): Promise<{ cha
       if ((error as { code?: string }).code !== "40001" || retry === 2) throw error;
     }
   }
-  if (rows.length === 0) return null;
+  if (rows.length === 0) {
+    if (purpose !== "REGISTER") return null;
+    const [state] = await sql`SELECT EXISTS (SELECT 1 FROM members WHERE phone = ${phone}) AS registered`;
+    throw new OtpRequestError(state?.registered ? "PHONE_REGISTERED" : "QUOTA");
+  }
 
   try {
     // Same documented ThaiBulkSMS v2 payload as /api/test-services; never log the body or provider response.
@@ -98,18 +108,24 @@ export async function sendOtp(phone: string, purpose: OtpPurpose): Promise<{ cha
         signal: controller.signal,
         cache: "no-store",
       });
-      if (!response.ok) throw new Error("SMS unavailable");
-      const result: unknown = await response.json();
-      if (!result || typeof result !== "object" || "error" in result || ("success" in result && result.success === false)) {
-        throw new Error("SMS unavailable");
+      const result = await response.json().catch(() => null);
+      const providerCode = String(result?.error?.code ?? result?.code ?? "");
+      if (controller.signal.aborted) throw new OtpRequestError("SMS_TIMEOUT");
+      if (!response.ok || result?.error || result?.success === false) {
+        console.warn("[auth/otp] provider rejected", { purpose, status: response.status, providerCode: /^\d{1,6}$/.test(providerCode) ? providerCode : undefined });
+        throw new OtpRequestError(providerCode === "116" ? "SMS_CREDIT" : "SMS_REJECTED");
       }
+      if (!result || typeof result !== "object" || Array.isArray(result)) throw new OtpRequestError("SMS_RESPONSE");
+    } catch (error) {
+      if (controller.signal.aborted) throw new OtpRequestError("SMS_TIMEOUT");
+      throw error;
     } finally {
       clearTimeout(timeout);
     }
-  } catch {
+  } catch (error) {
     // A timeout may mean the provider accepted the message. In all cases the code is invalidated.
     await sql`UPDATE auth_otp_challenges SET consumed_at = now() WHERE challenge_id = ${challengeId} AND consumed_at IS NULL`;
-    throw new Error("SMS unavailable");
+    throw error instanceof OtpRequestError ? error : new OtpRequestError("SMS_UNAVAILABLE");
   }
   return { challengeId };
 }
