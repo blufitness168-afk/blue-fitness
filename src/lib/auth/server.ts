@@ -27,7 +27,7 @@ function codeHash(challengeId: string, code: string) {
 }
 
 // Temporary SMS outage switch. Password recovery must never bypass ownership checks.
-export const registrationOtpBypass = true;
+export const registrationOtpBypass = false;
 
 export async function requestRegistration(phone: string): Promise<{ ticket: string } | { challengeId: string } | null> {
   if (!registrationOtpBypass) return sendOtp(phone, "REGISTER");
@@ -94,7 +94,7 @@ export async function sendOtp(phone: string, purpose: OtpPurpose): Promise<{ cha
           Authorization: `Basic ${Buffer.from(`${key}:${secret}`).toString("base64")}`,
           "Content-Type": "application/x-www-form-urlencoded",
         },
-        body: new URLSearchParams({ msisdn: phone, message: `[Blu Fitness] ${purpose === "REGISTER" ? "รหัสยืนยันสมัครสมาชิก" : "รหัสยืนยันตั้งรหัสผ่าน"} ${code} (หมดอายุใน 5 นาที)`, sender }),
+        body: new URLSearchParams({ msisdn: phone, message: `[Blu Fitness] ${purpose === "REGISTER" ? "รหัสยืนยันสมัครสมาชิก" : "รหัสยืนยันตั้งรหัสผ่าน"} ${code} (หมดอายุใน 5 นาที)`, sender, force: "corporate" }),
         signal: controller.signal,
         cache: "no-store",
       });

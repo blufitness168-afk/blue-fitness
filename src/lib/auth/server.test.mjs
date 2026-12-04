@@ -120,6 +120,23 @@ test("OTP issuance stores the credential snapshot in its serializable reservatio
   assert.equal(await api.sendOtp("0891234567", "PASSWORD_RESET"), null);
 });
 
+test("all OTP purposes explicitly use Corporate SMS credit", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api-v2.thaibulksms.com/sms");
+    assert.equal(options.method, "POST");
+    assert.equal(options.body.get("force"), "corporate");
+    assert.equal(options.body.get("sender"), "mock-only");
+    assert.equal(options.body.get("msisdn"), "0891234567");
+    assert.match(options.body.get("message"), /\b\d{6}\b/);
+    return Response.json({}, { status: 201 });
+  });
+  const { api } = loadServer(() => [{ id: 1 }]);
+  for (const purpose of ["REGISTER", "PASSWORD_SETUP", "PASSWORD_RESET"]) {
+    assert.match((await api.sendOtp("0891234567", purpose)).challengeId, /^[a-f0-9]{32}$/);
+  }
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
 test("verification carries issuance snapshot, checks current credential and only returns inserted tickets", async () => {
   const { api } = loadServer((query, options) => {
     assert.equal(options.isolationLevel, "Serializable");
