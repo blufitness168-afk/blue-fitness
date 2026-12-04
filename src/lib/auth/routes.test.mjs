@@ -15,7 +15,9 @@ function loadRoute(relative, server = {}) {
       readBody: async request => request.body,
       json: (body, status = 200) => ({ body, status, cookieWrites: [], cookies: { set() { throw new Error("OTP must never create a session cookie"); } } }),
     };
+    if (name === "node:crypto") return { randomBytes: () => ({ toString: () => "a".repeat(32) }) };
     if (name === "@/lib/auth/policy") return {
+      normalizePhone: value => typeof value === "string" && /^0[689]\d{8}$/.test(value) ? value : null,
       validChallengeId: value => typeof value === "string" && /^[a-f0-9]{32}$/.test(value),
       validCode: value => typeof value === "string" && /^\d{6}$/.test(value),
     };
@@ -29,6 +31,23 @@ function loadRoute(relative, server = {}) {
 test("legacy LOGIN OTP request is permanently closed without sending SMS", async () => {
   const route = loadRoute("../../app/api/auth/request/route.ts");
   assert.equal((await route.POST({ body: { phone: "0891234567" } })).status, 410);
+});
+
+test("temporary outage skips signup OTP but blocks password recovery without sending SMS", async () => {
+  let sms = 0;
+  const server = { registrationOtpBypass: true, sendOtp: async () => { sms++; }, requestRegistration: async () => ({ ticket: "b".repeat(64) }) };
+  const signup = loadRoute("../../app/api/auth/register/request/route.ts", server);
+  const result = await signup.POST({ body: { phone: "0891234567" } });
+  assert.equal(result.status, 202);
+  assert.equal(result.body.ticket, "b".repeat(64));
+  const password = loadRoute("../../app/api/auth/password/request/route.ts", server);
+  for (const purpose of ["PASSWORD_SETUP", "PASSWORD_RESET"]) {
+    const response = await password.POST({ body: { phone: "0891234567", purpose } });
+    assert.equal(response.status, 503);
+    assert.match(response.body.error, /Owner/);
+    assert.equal(response.body.ticket, undefined);
+  }
+  assert.equal(sms, 0);
 });
 
 test("OTP verification returns a scoped ticket and never writes a session", async () => {

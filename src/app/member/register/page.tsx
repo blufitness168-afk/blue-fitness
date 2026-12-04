@@ -96,7 +96,8 @@ export default function RegisterPage() {
       const response = await fetch("/api/auth/register/request", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: phone.replace(/\D/g, "") }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "ส่ง OTP ไม่สำเร็จ");
-      setChallengeId(result.challengeId); setStep("otp");
+      if (result.ticket) { setSignupTicket(result.ticket); setStep("register"); }
+      else { setChallengeId(result.challengeId); setStep("otp"); }
     } catch (error) { setFormError(error instanceof Error ? error.message : "ส่ง OTP ไม่สำเร็จ"); }
     finally { setLoading(false); }
   };

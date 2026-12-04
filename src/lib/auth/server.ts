@@ -26,6 +26,32 @@ function codeHash(challengeId: string, code: string) {
   return createHmac("sha256", secret).update(`${challengeId}:${code}`).digest("hex");
 }
 
+// Temporary SMS outage switch. Password recovery must never bypass ownership checks.
+export const registrationOtpBypass = true;
+
+export async function requestRegistration(phone: string): Promise<{ ticket: string } | { challengeId: string } | null> {
+  if (!registrationOtpBypass) return sendOtp(phone, "REGISTER");
+  const sql = sqlClient();
+  const ticket = randomBytes(32).toString("hex");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const [rows] = await sql.transaction([sql`
+        INSERT INTO auth_signup_tickets (phone, token_hash, expires_at)
+        SELECT ${phone}, ${hashToken(ticket)}, now() + interval '15 minutes'
+        WHERE NOT EXISTS (SELECT 1 FROM members WHERE phone = ${phone})
+          AND (SELECT count(*) FROM auth_signup_tickets WHERE phone = ${phone} AND created_at > now() - interval '1 minute') = 0
+          AND (SELECT count(*) FROM auth_signup_tickets WHERE phone = ${phone} AND created_at > now() - interval '1 hour') < 3
+          AND (SELECT count(*) FROM auth_signup_tickets WHERE created_at > now() - interval '1 hour') < 3000
+        RETURNING id
+      `], { isolationLevel: "Serializable" });
+      return rows.length === 1 ? { ticket } : null;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "40001" || attempt === 2) throw error;
+    }
+  }
+  return null;
+}
+
 export async function sendOtp(phone: string, purpose: OtpPurpose): Promise<{ challengeId: string } | null> {
   const key = process.env.SMS_API_KEY;
   const secret = process.env.SMS_API_SECRET;
