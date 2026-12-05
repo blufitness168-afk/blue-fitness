@@ -57,9 +57,16 @@ https://blue-fitness-plum.vercel.app/
 * **Database & ORM:** PostgreSQL (Neon Serverless) + Drizzle ORM
 * **Third-Party APIs:**
   * **EasySlip API:** สำหรับตรวจสอบสลิปโอนเงิน PromptPay อัตโนมัติ
-  * **ThaiBulkSMS Gateway:** สำหรับส่ง OTP ยืนยันเบอร์มือถือ
+  * **ThaiBulkSMS Gateway:** สำหรับส่ง OTP ยืนยันเบอร์มือถือ (ดูวิธีตรวจสอบด้านล่าง)
   * **LINE Messaging API:** แจ้งเตือนข้อความเตือนหมดอายุผ่าน LINE OA (`@816hbkyl`)
   * **Cloudinary:** สำหรับจัดเก็บรูปโปรไฟล์และรูปสลิป
+
+### วิธีตรวจ ThaiBulkSMS เมื่อส่ง OTP ไม่ได้
+
+1. เรียก `GET https://api-v2.thaibulksms.com/credit` ด้วย Basic Auth จาก `SMS_API_KEY` / `SMS_API_SECRET` ฝั่งเซิร์ฟเวอร์ แล้วดูยอด `standard` และ `corporate` แยกกัน อย่าแสดงคีย์ใน log
+2. ถ้า `POST /sms` ตอบ HTTP `423` / รหัส `116` (`ERROR_INSUFFICIENT_CREDIT`) ให้ตรวจประเภทเครดิต รอบนี้ Standard เหลือ 0 แต่ Corporate ยังมี การเพิ่ม `force=corporate` ใน payload ของ `sendOtp()` (`src/lib/auth/server.ts`) แก้ได้โดยไม่เปลี่ยนชื่อผู้ส่ง
+3. ทดสอบส่งครั้งเดียวไปยังเบอร์ที่อนุญาต: HTTP `201` และ Corporate ลดลงยืนยันว่าผู้ให้บริการรับคำขอ แต่ต้องให้ผู้รับยืนยันว่า SMS เข้ามือถือด้วย จากนั้นทดสอบจากเว็บจริง: ขอ OTP → กรอกรหัสในเว็บ → ตั้งรหัสใหม่ → ล็อกอิน อย่าเก็บ OTP หรือรหัสผ่านในเอกสาร
+4. หากจำเป็นต้องพัก SMS ให้ข้าม OTP เฉพาะสมัครใหม่และพักการกู้รหัสผ่าน ให้ติดต่อ Owner แทน ห้ามให้บัญชีเดิมเปลี่ยนรหัสผ่านโดยข้ามการยืนยัน
 * **Deployment:** Vercel / GitHub
 
 ---

@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { User } from "lucide-react";
 import PasswordInput from "@/components/PasswordInput";
 
-type Result = { ok?: boolean; reason?: string; error?: string; member?: { name: string; photo: string | null }; diagnostic?: string };
-type Scan = { code: string; requestKey: string; direction?: "AUTO" };
+type Result = { ok?: boolean; reason?: string; error?: string; member?: { name: string; photo: string | null }; diagnostic?: string; invalidScan?: string };
+type Scan = { code: string; requestKey: string; direction?: "AUTO"; scannerInput: string };
 const messages: Record<string, string> = {
   EXIT: "บันทึกออกแล้ว • ขอบคุณที่ใช้บริการ", ALREADY_IN: "มีรายการเข้าอยู่แล้ว กรุณาติดต่อพนักงาน",
   NO_OPEN_VISIT: "ไม่พบรายการเข้าที่ยังเปิดอยู่ กรุณาติดต่อพนักงาน",
@@ -49,16 +49,20 @@ export default function KioskClient({ expiresAt }: { expiresAt: string }) {
     return () => clearTimeout(timer);
   }, [result, pending]);
   useEffect(() => { if (!exit && !working && !pending && !expired && outSupported !== null) input.current?.focus(); }, [exit, working, pending, expired, outSupported]);
-  async function scan(payload: Scan) {
+  async function scan(attempt: Scan) {
     if (busy.current || expired) return;
-    busy.current = true; setWorking(true); setPending(payload);
+    const { scannerInput, ...payload } = attempt;
+    busy.current = true; setWorking(true); setPending(attempt);
     const started = new Date();
     const startedTick = performance.now();
     let signal: AbortSignal | undefined;
     let response: Response | undefined;
     const failure = (error: string, retry = true) => {
       const edgeId = response?.headers.get("x-vercel-id");
-      setResult({ error: retry ? `${error} — กด “ลองคำขอเดิม” เพื่อยืนยันผล ห้ามสแกนใหม่` : error,
+      const invalidScan = response?.status === 400 && error === "รหัสสแกนไม่ถูกต้อง"
+        ? JSON.stringify(scannerInput).replace(/[\p{Cc}\p{Cf}]/gu, char => `\\u{${char.codePointAt(0)?.toString(16)}}`)
+        : undefined;
+      setResult({ error: retry ? `${error} — กด “ลองคำขอเดิม” เพื่อยืนยันผล ห้ามสแกนใหม่` : error, invalidScan,
         diagnostic: [started.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", hour12: false }),
           `POST /api/kiosk/scan`, `HTTP ${response?.status ?? "—"}`, `${Math.round(performance.now() - startedTick)} ms`,
           `Request key: ${payload.requestKey}`, ...(edgeId ? [`Vercel ID: ${edgeId}`] : [])].join(" · ") });
@@ -133,7 +137,7 @@ export default function KioskClient({ expiresAt }: { expiresAt: string }) {
         event.preventDefault(); const normalized = code.trim().toUpperCase();
         if (busy.current || pending || exit || outSupported === null || !normalized) return;
         setCode(""); if (Date.now() - (last.current.get(normalized) ?? 0) < 3000) return;
-        void scan({ code: normalized, requestKey: crypto.randomUUID(), ...(outSupported ? { direction: "AUTO" } : {}) });
+        void scan({ code: normalized, scannerInput: code, requestKey: crypto.randomUUID(), ...(outSupported ? { direction: "AUTO" } : {}) });
       }}>
         <label htmlFor="scanner" className="block text-2xl my-6">{working ? "กำลังตรวจสอบ…" : pending ? "รอยืนยันคำขอเดิม" : "พร้อมสแกน QR สมาชิกหรือบัตร"}</label>
         <input ref={input} id="scanner" value={code} onChange={e => setCode(e.target.value.slice(0, 100))} autoFocus autoComplete="off" disabled={working || !!pending || exit || outSupported === null} className="w-full rounded-xl bg-white text-black p-5 text-2xl" onBlur={() => { if (!exit) setTimeout(() => input.current?.focus(), 100); }} />
@@ -142,6 +146,10 @@ export default function KioskClient({ expiresAt }: { expiresAt: string }) {
       <section aria-live="polite" role="status" className={`my-8 p-8 rounded-xl text-3xl ${statusBg}`}>
         {result?.member && <p className="mb-3 font-bold">{result.member.name}</p>}
         {result ? result.error || messages[result.reason || ""] || "กรุณาติดต่อพนักงาน" : "ยินดีต้อนรับ กรุณาสแกน"}
+        {result?.invalidScan && <div className="mt-3 space-y-1 text-base">
+          <p>เครื่องอ่านได้: <code dir="ltr" className="break-all whitespace-pre-wrap">{result.invalidScan}</code></p>
+          <p>รหัสที่รับ: BLU- หรือ CARD- ตามด้วยตัวเลข หากอ่านเป็นอักษรไทย ให้สลับแป้นพิมพ์เป็น ENG แล้วสแกนใหม่</p>
+        </div>}
         {result?.diagnostic && <p className="mt-3 break-words font-mono text-sm">{result.diagnostic}</p>}
       </section>
       {pending && <button disabled={working} onClick={() => void scan(pending)} className="p-4 border rounded-xl">ลองคำขอเดิม</button>}
