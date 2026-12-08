@@ -102,8 +102,8 @@ export default function Home() {
       ═══════════════════════════════════════════════ */}
       <section className="relative min-h-[600px] sm:min-h-[550px] sm:h-[85vh] sm:max-h-[750px] flex items-end sm:items-center pb-12 sm:pb-0 pt-20">
         <Image
-          src="/bg1.jpg"
-          alt="Blu Fitness Gym"
+          src="/gym-interior.jpg"
+          alt={t("gym.interior_alt")}
           fill
           sizes="100vw"
           className="object-cover"
@@ -327,8 +327,8 @@ export default function Home() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-blu-ice border border-blu-sky/30">
               <Image
-                src="/bg1.jpg"
-                alt="Gym Interior 1"
+                src="/gym-strength.jpg"
+                alt={t("gym.strength_alt")}
                 fill
                 sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
                 className="object-cover hover:scale-105 transition-transform duration-500"
@@ -336,8 +336,8 @@ export default function Home() {
             </div>
             <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-blu-ice border border-blu-sky/30">
               <Image
-                src="/bg2.webp"
-                alt="Gym Interior 2"
+                src="/gym-cardio.jpg"
+                alt={t("gym.cardio_alt")}
                 fill
                 sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
                 className="object-cover hover:scale-105 transition-transform duration-500"
@@ -345,8 +345,8 @@ export default function Home() {
             </div>
             <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-blu-ice border border-blu-sky/30">
               <Image
-                src="/bg3.jpg"
-                alt="Gym Interior 3"
+                src="/gym-free-weights.jpg"
+                alt={t("gym.free_weights_alt")}
                 fill
                 sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
                 className="object-cover hover:scale-105 transition-transform duration-500"
