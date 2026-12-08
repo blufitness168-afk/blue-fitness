@@ -54,7 +54,8 @@ export default function AdminMemberPasswordForm({ memberCode }: { memberCode: st
 
   return <section className="mt-6 rounded-2xl border border-white/10 p-5">
     <h2 className="text-lg font-bold">ตั้งรหัสผ่านใหม่โดยเจ้าหน้าที่</h2>
-    <p className="my-2 text-sm text-gray-400">รหัสผ่าน 10–128 ตัวอักษร ดูรหัสเดิมไม่ได้ เมื่อสำเร็จสมาชิกต้องเข้าสู่ระบบใหม่ ห้ามใส่รหัสผ่านหรือ OTP ในเหตุผล</p>
+    <p className="my-2 text-sm text-gray-400">ADMIN ตั้งรหัสผ่านให้ MEMBER เท่านั้น; OWNER ตั้งให้ ADMIN หรือ MEMBER เท่านั้น ไม่อนุญาตบัญชีตัวเองหรือสิทธิ์ระดับเดียวกัน/สูงกว่า</p>
+    <p className="my-2 text-sm text-gray-400">รหัสผ่าน 10–128 ตัวอักษร ไม่ต้องใช้รหัสผ่านเดิมหรือ OTP และดูรหัสเดิมไม่ได้ เมื่อตั้งสำเร็จบัญชีเป้าหมายต้องเข้าสู่ระบบใหม่ ห้ามใส่รหัสผ่านหรือ OTP ในเหตุผล</p>
     <form ref={form} onSubmit={submit} autoComplete="off">
       <fieldset disabled={locked} className="grid gap-3">
         <label>รหัสผ่านใหม่<input className="block w-full rounded border p-2" name="password" type="password" autoComplete="new-password" minLength={10} maxLength={128} required /></label>

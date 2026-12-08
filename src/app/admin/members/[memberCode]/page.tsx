@@ -75,6 +75,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       ? <AdminMemberContactEmailForm key={`contact:${m.memberCode}:${contact.version}`} memberCode={m.memberCode} contact={contact} />
       : <p role="status" className="mt-6">อีเมลติดต่อยังไม่พร้อมใช้งาน ไม่สามารถอ่านหรือแก้ไขได้ กรุณาติดต่อผู้ดูแล</p>)}
     {canEdit && <AdminMemberProfileForm key={`${m.memberCode}:${JSON.stringify(snapshot)}`} memberCode={m.memberCode} snapshot={snapshot} />}
+    {isAdminPasswordResetEnabled() && canEdit && caller.role === data.callerRole && caller.memberCode !== m.memberCode && m.status !== "SUSPENDED" && <AdminMemberPasswordForm key={`password:${m.memberCode}`} memberCode={m.memberCode} />}
     {canEditTimeOverride && (timeOverride
       ? <AdminMemberTimeOverrideForm memberCode={m.memberCode} state={timeOverride} />
       : <p role="status" className="mt-6">ช่วงเวลาเข้าใช้เฉพาะสมาชิกยังไม่พร้อมใช้งาน ไม่สามารถอ่านหรือแก้ไขได้</p>)}
@@ -89,6 +90,5 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       && <StaffTransferSection key={`transfer-cancel:${m.memberCode}`} memberCode={m.memberCode} mode="cancellation" />}
     {canEdit && <MemberCardSection key={`card:${m.memberCode}`} memberCode={m.memberCode} />}
     {canEdit && caller.memberCode !== m.memberCode && <StaffAvatarSection key={`avatar:${m.memberCode}`} memberCode={m.memberCode} />}
-    {isAdminPasswordResetEnabled() && canEdit && caller.memberCode !== m.memberCode && m.status !== "SUSPENDED" && <AdminMemberPasswordForm key={`password:${m.memberCode}`} memberCode={m.memberCode} />}
   </>;
 }

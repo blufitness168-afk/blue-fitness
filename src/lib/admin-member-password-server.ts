@@ -23,7 +23,8 @@ export async function resetAdminMemberPassword(request: Request, memberCode: str
     if (!isAdminPasswordResetEnabled()) return json({ error: "ระบบตั้งรหัสผ่านยังไม่เปิดใช้งาน" }, 503);
     const actor = await getCurrentMember();
     if (!actor) return json({ error: "กรุณาเข้าสู่ระบบ" }, 401);
-    if (actor.status === "SUSPENDED" || !["ADMIN", "OWNER"].includes(actor.role)) return json({ error: "ไม่มีสิทธิ์ตั้งรหัสผ่าน" }, 403);
+    if (actor.status === "SUSPENDED" || !["ADMIN", "OWNER"].includes(actor.role)
+      || actor.memberCode === memberCode) return json({ error: "ไม่มีสิทธิ์ตั้งรหัสผ่าน" }, 403);
     const token = (await cookies()).get(SESSION_COOKIE)?.value;
     if (!token || !/^[a-f0-9]{64}$/.test(token)) return json({ error: "กรุณาเข้าสู่ระบบ" }, 401);
     if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json" || !memberCode || memberCode.length > 50) {

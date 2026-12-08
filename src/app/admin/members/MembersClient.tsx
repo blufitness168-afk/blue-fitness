@@ -20,7 +20,10 @@ export default function MembersClient({
   return <div className="space-y-6">
     <header className="flex flex-wrap items-center justify-between gap-4">
       <h1 className="text-2xl font-black text-blu-dark">สมาชิก</h1>
-      <MembersExportButton queryString={params.toString()} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href="/admin/members/register" className="btn-blue rounded-xl px-4 py-2 text-sm font-bold">สมัครสมาชิกให้ลูกค้า</Link>
+        <MembersExportButton queryString={params.toString()} />
+      </div>
     </header>
     <form key={params.toString()} action="/admin/members" method="get" className="space-y-4 rounded-2xl border bg-white p-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

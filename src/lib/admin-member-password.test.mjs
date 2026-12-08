@@ -75,6 +75,49 @@ test('R2 password actual additive SQL', {timeout:120000}, async t => {
    await rollback(async()=>{await db.exec("UPDATE members SET status='SUSPENDED' WHERE id=3");await assert.rejects(action(payload()),{code:'42501'});});
    await rollback(async()=>{await db.exec("UPDATE members SET status='EXPIRED' WHERE id=3");assert.equal(await action(payload()),'claimed');});
   });
+  await t.test('complete three-role matrix rejects same/higher/self in claim and direct finalize',async()=>{
+   for(const actorRole of ['MEMBER','ADMIN','OWNER']) {
+    for(const targetRole of ['MEMBER','ADMIN','OWNER']) {
+     await rollback(async()=>{
+      await db.query('UPDATE members SET role=$1 WHERE id=2',[actorRole]);
+      await db.query('UPDATE members SET role=$1 WHERE id=3',[targetRole]);
+      const allowed=(actorRole==='ADMIN' && targetRole==='MEMBER')
+       || (actorRole==='OWNER' && ['MEMBER','ADMIN'].includes(targetRole));
+      const key=randomUUID();
+      if(allowed) {
+       assert.equal(await action(payload(),key),'claimed');
+       assert.equal(await action(payload(),key,'s2',hash),'done');
+      } else {
+       const before=await rows('SELECT * FROM members ORDER BY id');
+       await assert.rejects(action(payload(),key),{code:'42501'});
+       await assert.rejects(action(payload(),key,'s2',hash),{code:'42501'});
+       assert.deepEqual(await rows('SELECT * FROM members ORDER BY id'),before);
+       assert.equal(await count('admin_member_password_requests'),0);
+       assert.equal(await count('admin_member_password_audit'),0);
+      }
+      await assert.rejects(action(payload(2)),{code:'42501'});
+      await assert.rejects(action(payload(2),randomUUID(),'s2',hash),{code:'42501'});
+     });
+    }
+   }
+  });
+  await t.test('claim authorization is not reused after target promotion or actor demotion',async()=>{
+   for(const [actor,initialRole,change] of [
+    [2,'MEMBER',"UPDATE members SET role='ADMIN' WHERE id=3"],
+    [1,'ADMIN',"UPDATE members SET role='OWNER' WHERE id=3"],
+    [1,'ADMIN',"UPDATE members SET role='ADMIN' WHERE id=1"],
+   ]) await rollback(async()=>{
+    await db.query('UPDATE members SET role=$1 WHERE id=3',[initialRole]);
+    const key=randomUUID(),token=`s${actor}`;
+    assert.equal(await action(payload(),key,token),'claimed');
+    await db.exec(change);
+    await assert.rejects(action(payload(),key,token,hash),{code:'42501'});
+    assert.equal((await one('SELECT password_hash FROM members WHERE id=3')).password_hash,'OLD_CREDENTIAL');
+    assert.equal((await one("SELECT revoked_at FROM auth_sessions WHERE token_hash='s3'")).revoked_at,null);
+    assert.equal(await count('admin_member_password_audit'),0);
+    assert.equal((await one('SELECT completed_at FROM admin_member_password_requests')).completed_at,null);
+   });
+  });
   await t.test('strict SQL metadata allowlist / malformed hashes / no unclaimed completion',async()=>{
    for(const field of ['password','passwordHash','actorId','role','phone','points','expected','token'])
     await assert.rejects(action({...payload(),[field]:'spoof'}),{code:'22023'});
