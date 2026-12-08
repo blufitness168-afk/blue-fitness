@@ -48,7 +48,7 @@ export default function RegisterPage() {
 
   const processFile = (file: File) => {
     if (file.size > 5 * 1024 * 1024) {
-      alert("ไฟล์รูปต้องมีขนาดไม่เกิน 5MB / Max file size is 5MB");
+      alert(t("reg.avatar_too_large"));
       return;
     }
     setSelectedFile(file);
@@ -135,7 +135,7 @@ export default function RegisterPage() {
 
   const handleRegister = async () => {
     if (!fullName.trim() || !gender || !birthDay || !birthMonth || !signupTicket) return;
-    if (password.length < 10 || password.length > 128 || password !== confirmPassword) { setFormError("รหัสผ่านต้องยาว 10–128 ตัวอักษร และตรงกันทั้งสองช่อง"); return; }
+    if (password.length < 10 || password.length > 128 || password !== confirmPassword) { setFormError(t("reg.password_requirements")); return; }
     setLoading(true); setFormError("");
     try {
       const response = await fetch("/api/auth/register/complete", {
@@ -150,7 +150,7 @@ export default function RegisterPage() {
       if (selectedFile) {
         const formData = new FormData(); formData.append("file", selectedFile);
         const upload = await fetch("/api/upload", { method: "POST", body: formData });
-        if (!upload.ok) setFormError("สมัครสำเร็จแล้ว แต่บันทึกรูปไม่สำเร็จ สามารถติดต่อเจ้าหน้าที่เพื่อเพิ่มรูปได้");
+        if (!upload.ok) setFormError(t("reg.avatar_upload_failed"));
       }
       localStorage.removeItem("blu_member");
       router.push("/member"); router.refresh();
@@ -319,7 +319,7 @@ export default function RegisterPage() {
                   disabled={phone.length < 9 || loading}
                   className="w-full btn-gold py-3.5 rounded-xl text-base font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-md transition-all"
                 >
-                  {loading ? "กำลังส่ง OTP..." : t("reg.btn_send_otp")}
+                  {loading ? t("reg.sending_otp") : t("reg.btn_send_otp")}
                 </button>
               </div>
 
@@ -377,7 +377,7 @@ export default function RegisterPage() {
                   disabled={otp.join("").length !== 6 || loading}
                   className="w-full btn-gold py-3.5 rounded-xl text-base font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-md transition-all"
                 >
-                  {loading ? "กำลังตรวจสอบ..." : t("reg.btn_verify_otp")}
+                  {loading ? t("reg.verifying_otp") : t("reg.btn_verify_otp")}
                 </button>
 
                 <div className="flex justify-between items-center text-xs text-blu-steel pt-2">
@@ -386,14 +386,14 @@ export default function RegisterPage() {
                     onClick={() => setStep("phone")}
                     className="hover:text-blu-dark font-medium cursor-pointer"
                   >
-                    ← แก้ไขเบอร์โทร
+                    ← {t("reg.edit_phone")}
                   </button>
                   <button
                     type="button"
                     onClick={handleSendOtp}
                     className="text-blu-slate hover:underline font-bold cursor-pointer"
                   >
-                    ส่งรหัสใหม่ (Resend)
+                    {t("reg.resend_otp")}
                   </button>
                 </div>
               </div>
@@ -418,11 +418,11 @@ export default function RegisterPage() {
               </div>
 
               <div className="space-y-4">
-                <label className="block text-sm text-blu-dark">รหัสผ่าน (10–128 ตัวอักษร)
-                  <PasswordInput autoComplete="new-password" minLength={10} maxLength={128} value={password} onChange={e => setPassword(e.target.value)} className="w-full border rounded-xl p-3" required />
+                <label className="block text-sm text-blu-dark">{t("reg.pwd_label")}
+                  <PasswordInput visibilityLanguage={lang} autoComplete="new-password" minLength={10} maxLength={128} value={password} onChange={e => setPassword(e.target.value)} className="w-full border rounded-xl p-3" required />
                 </label>
-                <label className="block text-sm text-blu-dark">ยืนยันรหัสผ่าน
-                  <PasswordInput visibilityLabel="รหัสผ่านยืนยัน" autoComplete="new-password" maxLength={128} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} className="w-full border rounded-xl p-3" required />
+                <label className="block text-sm text-blu-dark">{t("reg.confirm_pwd_label")}
+                  <PasswordInput visibilityLanguage={lang} visibilityLabel={lang === "en" ? "password confirmation" : "รหัสผ่านยืนยัน"} autoComplete="new-password" maxLength={128} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} className="w-full border rounded-xl p-3" required />
                 </label>
                 {/* 1. Full Name */}
                 <div>
@@ -456,7 +456,7 @@ export default function RegisterPage() {
                 {/* 3. Gender */}
                 <div>
                   <label className="block text-sm font-semibold text-blu-dark mb-1">
-                    เพศ <span className="text-rose-500">*</span>
+                    {t("reg.gender_label")} <span className="text-rose-500">*</span>
                   </label>
                   <select
                     required
@@ -464,9 +464,9 @@ export default function RegisterPage() {
                     onChange={(e) => setGender(e.target.value as "MALE" | "FEMALE" | "OTHER")}
                     className="w-full px-3.5 py-3 rounded-xl border border-blu-sky/50 bg-blu-ice/30 text-blu-dark text-sm focus:outline-none focus:ring-2 focus:ring-blu-slate focus:border-transparent transition-all cursor-pointer"
                   >
-                    <option value="MALE">ชาย</option>
-                    <option value="FEMALE">หญิง</option>
-                    <option value="OTHER">อื่นๆ</option>
+                    <option value="MALE">{t("reg.gender_male")}</option>
+                    <option value="FEMALE">{t("reg.gender_female")}</option>
+                    <option value="OTHER">{t("reg.gender_other")}</option>
                   </select>
                 </div>
 
@@ -588,7 +588,7 @@ export default function RegisterPage() {
                         <div className="relative w-full h-full rounded-full overflow-hidden">
                           <Image
                             src={previewUrl}
-                            alt="Profile Preview"
+                            alt={t("reg.avatar_preview")}
                             fill
                             sizes="56px"
                             className="object-cover"
@@ -602,7 +602,7 @@ export default function RegisterPage() {
                         <button
                           type="button"
                           onClick={handleRemoveImage}
-                          title="ลบรูปภาพ"
+                          title={t("reg.avatar_remove")}
                           className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center shadow-md transition-transform hover:scale-110 z-10 cursor-pointer"
                         >
                           <X className="w-3 h-3 stroke-3" />

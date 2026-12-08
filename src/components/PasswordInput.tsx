@@ -6,20 +6,24 @@ import { Eye, EyeOff } from "lucide-react";
 type PasswordInputProps = Omit<ComponentProps<"input">, "type"> & {
   containerClassName?: string;
   visibilityLabel?: string;
+  visibilityLanguage?: "th" | "en";
 };
 
 export default function PasswordInput({
   id,
   className = "w-full rounded-xl border p-3",
   containerClassName = "",
-  visibilityLabel = "รหัสผ่าน",
+  visibilityLabel,
+  visibilityLanguage = "th",
   disabled,
   ...props
 }: PasswordInputProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const [visible, setVisible] = useState(false);
-  const label = `${visible ? "ซ่อน" : "แสดง"}${visibilityLabel}`;
+  const label = visibilityLanguage === "en"
+    ? `${visible ? "Hide" : "Show"} ${visibilityLabel ?? "password"}`
+    : `${visible ? "ซ่อน" : "แสดง"}${visibilityLabel ?? "รหัสผ่าน"}`;
   const Icon = visible ? EyeOff : Eye;
 
   return (
