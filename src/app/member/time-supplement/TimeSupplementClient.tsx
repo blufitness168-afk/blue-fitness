@@ -60,7 +60,7 @@ export default function TimeSupplementClient({ staff, memberId }: { staff: boole
     const data = new FormData(event.currentTarget);
     void send("grant", Object.fromEntries(data.entries()));
   }
-  return <main className="mx-auto max-w-xl space-y-5 px-4 py-10">
+  return <main className="mx-auto min-h-screen w-full max-w-xl space-y-5 bg-blu-ice px-4 py-10 text-blu-dark">
     <Link href="/member" className="underline">กลับกระเป๋าสมาชิก</Link>
     <h1 className="text-2xl font-bold">คูปองเสริมช่วงเวลา</h1>
     <p>1 ใบใช้ครั้งเดียวในช่วงเวลาที่ระบุของวันนั้น ตามเวลาไทย สิ้นสุดเมื่อปิดช่วงหรือหลักหมดอายุ ไม่เพิ่มวัน ไม่คิดราคา และไม่เปลี่ยนหลัก</p>
