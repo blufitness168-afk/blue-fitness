@@ -301,7 +301,7 @@ export default function BenefitsAdminClient({ kind }: { kind: "COUPON" | "PROMO"
           if (confirm("ยืนยันใช้คูปองหนึ่งครั้ง ณ จุดบริการ?")) mutate("consume", { couponId: Number(f.get("couponId")), guestReference: String(f.get("guestReference") ?? "") });
         }}>
           <label>คูปอง ID<input className={field} name="couponId" type="number" min={1} required /></label>
-          <label>เลขอ้างอิงผู้เข้าใช้/guest (จำเป็นสำหรับพาเพื่อน; ไม่ใส่ข้อมูลอ่อนไหว)<input className={field} name="guestReference" maxLength={120} /></label>
+          <label hidden>เลขอ้างอิงผู้เข้าใช้/guest (จำเป็นสำหรับพาเพื่อน; ไม่ใส่ข้อมูลอ่อนไหว)<input className={field} name="guestReference" maxLength={120} /></label>
           <button className={button}>ใช้คูปองหนึ่งครั้ง</button>
         </form>
       </section>}
