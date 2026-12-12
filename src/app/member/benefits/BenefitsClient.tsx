@@ -86,7 +86,7 @@ export default function BenefitsWallet({ identity, welcomeCoupons }: { identity:
       setFeedback({ text: cause instanceof Error ? cause.message : "ยังยืนยันผลไม่ได้ กรุณาลองอีกครั้ง", ok: false });
     } finally { setActivating(null); }
   }
-  return <main className="mx-auto max-w-3xl space-y-5 px-4 py-24 text-blu-dark">
+  return <main className="mx-auto min-h-screen w-full max-w-3xl space-y-5 bg-blu-ice px-4 py-24 text-blu-dark">
     <h1 className="text-2xl font-black">กระเป๋าสิทธิ์สมาชิก</h1>
     <p>{identity.fullName} · {identity.memberCode}</p>
     <nav className="flex flex-wrap gap-4 underline"><Link href="/member">บัญชีสมาชิก</Link><Link href="/#packages">ซื้อ / ต่ออายุแพ็กเกจ</Link><Link href="/member/rewards">แลกของรางวัล</Link></nav>
