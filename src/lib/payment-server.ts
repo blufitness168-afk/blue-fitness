@@ -266,7 +266,7 @@ export async function verifyOrder(request: Request, orderId: string) {
     const attempts = await sql`SELECT * FROM claim_package_payment_attempt(${orderId}::uuid, ${auth.member.id}, ${auth.digest}, ${lease}::uuid, ${hash}, ${reconcile})`;
     const attempt = attempts[0];
     if (!attempt) return json({ error: "เริ่มตรวจไม่ได้" }, 409);
-    if (attempt.state === "REJECTED") return json({ error: "สลิปนี้ไม่ผ่านแล้ว กรุณาใช้สลิปที่ถูกต้องหรือติดต่อเจ้าหน้าที่" }, 422);
+    if (attempt.state === "REJECTED") return json({ error: "สลิปนี้เคยตรวจไม่ผ่านแล้ว ระบบจะไม่ตรวจรูปเดิมซ้ำ หากโอนแล้ว กรุณาแจ้งเลขคำสั่งซื้อกับเจ้าหน้าที่และอย่าโอนซ้ำ" }, 422);
     if (attempt.state !== "VERIFIED" && attempt.lease_token !== lease) return json({ pending: true, error: "ยังรอผลตรวจ ห้ามโอนซ้ำ โหลดสถานะ หรือใช้รูปเดิมตรวจซ้ำหลัง 2 นาทีโดยยอมรับค่าโควตา" }, 202);
     if (attempt.state !== "VERIFIED") {
       if (!key) return json({ pending: true, error: "ระบบตรวจสลิปยังไม่พร้อม ไม่ได้เรียกผู้ให้บริการ" }, 503);
@@ -296,7 +296,8 @@ export async function verifyOrder(request: Request, orderId: string) {
         // Record the policy failure without the slip, provider payload or credentials.
         console.warn("[payment] slip validation rejected", { orderId, attemptId: attempt.id, reason: cause instanceof Error ? cause.message : "INVALID_PAYMENT_EVIDENCE" });
         await sql`UPDATE package_payment_attempts SET state = 'REJECTED', rejection_reason = 'PROVIDER_VALIDATION_FAILED', updated_at = now() WHERE id = ${attempt.id}::uuid AND lease_token = ${lease}::uuid AND state = 'PROCESSING'`;
-        return json({ error: cause instanceof Error ? cause.message : "สลิปไม่ผ่าน" }, 422);
+        const reason = cause instanceof Error ? cause.message : "ไม่สามารถยืนยันข้อมูลสลิปได้";
+        return json({ error: `ตรวจสลิปไม่ผ่าน: ${reason} หากโอนแล้ว อย่าโอนซ้ำ ให้แจ้งเลขคำสั่งซื้อกับเจ้าหน้าที่` }, 422);
       }
       const saved = await sql`UPDATE package_payment_attempts SET state = 'VERIFIED', evidence = ${JSON.stringify(evidence)}::jsonb, updated_at = now() WHERE id = ${attempt.id}::uuid AND lease_token = ${lease}::uuid AND state = 'PROCESSING' RETURNING id`;
       if (!saved[0]) return json({ pending: true, error: "รอการตรวจสอบสถานะ ห้ามโอนซ้ำ" }, 202);
@@ -306,7 +307,14 @@ export async function verifyOrder(request: Request, orderId: string) {
     const settled = completed[0] as PaymentOrder;
     if (settled.status === "REJECTED") return json({ order: publicOrder(settled), error: settled.rejection_reason === "DUPLICATE_TRANS_REF" ? "สลิปนี้ถูกใช้แล้ว รายการถูกปิดโดยไม่เพิ่มสิทธิ์" : "บัญชีถูกระงับ รายการถูกปิดโดยไม่เพิ่มสิทธิ์ กรุณาติดต่อเจ้าหน้าที่เรื่องยอดโอน" }, 422);
     return json({ order: publicOrder(settled) });
-  } catch {
-    return json({ pending: true, error: "ยังไม่ยืนยันการชำระ อาจมีรายการซ้ำ/กำลังตรวจ/คำสั่งซื้อหมดอายุ กรุณาโหลดสถานะและอย่าโอนซ้ำ" }, 409);
+  } catch (cause) {
+    const message = (cause as { message?: unknown } | null)?.message;
+    if (message === "Upload deadline elapsed") {
+      return json({ error: "หมดเวลาส่งสลิปใหม่แล้ว หากโอนแล้ว กรุณาแจ้งเลขคำสั่งซื้อกับเจ้าหน้าที่และอย่าโอนซ้ำ" }, 409);
+    }
+    if (message === "Verification pending") {
+      return json({ pending: true, error: "มีสลิปของคำสั่งซื้อนี้รอตรวจอยู่ กรุณาโหลดสถานะ และอย่าส่งสลิปใหม่หรือโอนซ้ำ" }, 409);
+    }
+    return json({ pending: true, error: "ยังยืนยันการชำระเงินไม่ได้ กรุณาโหลดสถานะอีกครั้ง หากยังไม่สำเร็จ ให้แจ้งเลขคำสั่งซื้อกับเจ้าหน้าที่และอย่าโอนซ้ำ" }, 409);
   }
 }

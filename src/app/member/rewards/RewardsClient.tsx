@@ -5,6 +5,16 @@ import { useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import type { RealReward, RewardsData } from "@/lib/real-rewards-server";
 
+function RewardImage({ url, title }: { url: string | null; title: string }) {
+  const [failed, setFailed] = useState(false);
+  return <div className="flex aspect-square items-center justify-center overflow-hidden rounded-xl bg-blu-ice">
+    {url && !failed ? (
+      // eslint-disable-next-line @next/next/no-img-element -- The reward catalog accepts external HTTPS images.
+      <img src={url} alt={`รูป${title}`} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="h-full w-full object-contain" />
+    ) : <span className="px-2 text-center text-xs">{failed ? "โหลดรูปไม่ได้" : "ไม่มีรูป"}</span>}
+  </div>;
+}
+
 export default function RewardsClient({ initialData }: { initialData: RewardsData }) {
   const [data, setData] = useState(initialData);
   const [error, setError] = useState("");
@@ -52,6 +62,7 @@ export default function RewardsClient({ initialData }: { initialData: RewardsDat
     </section>}
     <button disabled={busy} className="underline" onClick={() => { void refresh().catch(() => setError("โหลดข้อมูลไม่ได้")); }}>โหลดข้อมูลใหม่</button>
     <section className="grid grid-cols-2 gap-4">{data.rewards.map(reward => <article key={reward.id} className="space-y-3 rounded-2xl border bg-white p-4">
+      <RewardImage key={reward.imageUrl} url={reward.imageUrl} title={reward.title} />
       <h2 className="font-bold">{reward.title}</h2><p className="text-sm">{reward.description}</p>
       <p>{reward.pointCost.toLocaleString()} แต้ม · เหลือ {reward.stock}</p>
       <button className="btn-gold rounded-xl px-4 py-2 disabled:opacity-40" disabled={busy || retryReward !== null || data.points < reward.pointCost || reward.stock <= 0} onClick={() => void redeem(reward)}>แลกรางวัล</button>

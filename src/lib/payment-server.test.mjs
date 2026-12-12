@@ -69,7 +69,7 @@ function setup({ authenticated = true, masked = false, timeout = false, failFina
     }
     return results;
   };
-  const globals = { Buffer, Request, Response, File, FormData, URL, AbortSignal, Date, setTimeout, clearTimeout, Uint8Array, process: { env: { DATABASE_URL: 'offline', EASYSLIP_API_KEY: 'offline-secret', PAYMENT_PROMPTPAY_MOBILE: receiver.promptpay, PAYMENT_RECEIVER_BANK_CODE: '004', PAYMENT_RECEIVER_BANK_ACCOUNT: receiver.bankAccount, PAYMENT_RECEIVER_NAME: receiver.name, PAYMENT_TRANSFERS_ENABLED: transfersEnabled ? 'true' : 'false', PAYMENT_PROVIDER_STRATEGY: 'EASYSLIP_V2_REGISTERED_ACCOUNT', EASYSLIP_PAYMENT_V2_API_KEY: 'offline-payment-v2-secret' } } };
+  const globals = { Buffer, Request, Response, File, FormData, URL, AbortSignal, Date, Error, setTimeout, clearTimeout, Uint8Array, process: { env: { DATABASE_URL: 'offline', EASYSLIP_API_KEY: 'offline-secret', PAYMENT_PROMPTPAY_MOBILE: receiver.promptpay, PAYMENT_RECEIVER_BANK_CODE: '004', PAYMENT_RECEIVER_BANK_ACCOUNT: receiver.bankAccount, PAYMENT_RECEIVER_NAME: receiver.name, PAYMENT_TRANSFERS_ENABLED: transfersEnabled ? 'true' : 'false', PAYMENT_PROVIDER_STRATEGY: 'EASYSLIP_V2_REGISTERED_ACCOUNT', EASYSLIP_PAYMENT_V2_API_KEY: 'offline-payment-v2-secret' } } };
   function load(name) {
     if (name === 'server-only') return {};
     if (name === '@neondatabase/serverless') return { neon: () => sql };
@@ -234,9 +234,15 @@ test('provider ISO 4217 THB currency code 764 reaches settlement and replay with
   }
 });
 test('masked receiver without registered account match never credits member', async () => {
-  const app = setup({ masked: true }); assert.equal((await app.verifyOrder(upload(), orderId)).status, 422);
+  const app = setup({ masked: true });
+  const first = await app.verifyOrder(upload(), orderId);
+  assert.equal(first.status, 422);
+  assert.match((await first.json()).error, /ตรวจสลิปไม่ผ่าน: ธนาคารผู้รับไม่ตรง.*อย่าโอนซ้ำ/);
   assert.equal(app.state.benefits, 0); assert.equal(app.state.attempt.state, 'REJECTED');
-  assert.equal((await app.verifyOrder(upload(), orderId)).status, 422); assert.equal(app.calls.length, 1);
+  const repeated = await app.verifyOrder(upload(), orderId);
+  assert.equal(repeated.status, 422);
+  assert.match((await repeated.json()).error, /เคยตรวจไม่ผ่าน.*แจ้งเลขคำสั่งซื้อ/);
+  assert.equal(app.calls.length, 1);
 });
 test('cached remark is not order binding; server evidence binds owned request', async () => {
   const app = setup(); app.state.providerRemark = 'another-order';
@@ -334,9 +340,15 @@ test('upload grace accepts first image after transfer expiry but rejects late tr
   assert.equal(response.status, 200);
   assert.equal((await response.json()).order.uploadDeadline, app.state.order.upload_deadline);
   const late = setup(); Object.assign(late.state.order, app.state.order, { status: 'PENDING' });
-  assert.equal((await late.verifyOrder(upload(), orderId)).status, 422); assert.equal(late.state.benefits, 0);
+  const lateResponse = await late.verifyOrder(upload(), orderId);
+  assert.equal(lateResponse.status, 422);
+  assert.match((await lateResponse.json()).error, /เวลาการโอนอยู่นอกช่วงคำสั่งซื้อ/);
+  assert.equal(late.state.benefits, 0);
   const closed = setup(); closed.state.order.upload_deadline = new Date(Date.now() - 1000).toISOString();
-  assert.equal((await closed.verifyOrder(upload(), orderId)).status, 409); assert.equal(closed.calls.length, 0);
+  const closedResponse = await closed.verifyOrder(upload(), orderId);
+  assert.equal(closedResponse.status, 409);
+  assert.match((await closedResponse.json()).error, /หมดเวลาส่งสลิปใหม่.*อย่าโอนซ้ำ/);
+  assert.equal(closed.calls.length, 0);
 });
 test('receiver blocker disables creating orders, QR and new provider calls by default', async () => {
   const app = setup({ transfersEnabled: false });

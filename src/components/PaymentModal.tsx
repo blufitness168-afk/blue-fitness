@@ -105,7 +105,7 @@ function PaymentForm({ pkg, onClose }: { pkg: PaymentPackage; onClose: () => voi
         setNotice("พบคำสั่งซื้อเดิม จึงแสดงรายการเดิมเพื่อป้องกันโอนซ้ำ กรุณาตรวจชื่อแพ็กเกจและยอดก่อนโอน");
       }
     }).catch(cause => { if (active) setError(cause instanceof Error ? cause.message : "โหลดรายการค้างไม่ได้"); })
-      .finally(() => { if (active) setLoaded(true); });
+      .finally(() => { if (active) { setNow(Date.now()); setLoaded(true); } });
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => { active = false; clearInterval(timer); };
   }, []);
@@ -221,7 +221,10 @@ function PaymentForm({ pkg, onClose }: { pkg: PaymentPackage; onClose: () => voi
           <p className="text-sm">ยืนยันชำระสำเร็จจะได้รับ {order.pointsEarned} แต้ม{(order.package.bonusPoints ?? 0) > 0 ? ` (รวมโบนัสแพ็กเกจ ${order.package.bonusPoints} แต้ม)` : ""}</p>
           {transfersEnabled && <p className="text-sm">{order.receiver.name}<br />PromptPay {order.receiver.promptpay}<br />บัญชี {order.receiver.bankAccount} • ธนาคาร {{ "002": "กรุงเทพ", "004": "กสิกรไทย" }[order.receiver.bankCode] ?? order.receiver.bankCode}</p>}
           <p className="text-xs">คำสั่งซื้อ {order.id}<br />โอนภายใน {date(order.expiresAt)} (15 นาที)<br />อัปโหลดสลิปได้ถึง {date(order.uploadDeadline)} (เพิ่ม 30 นาที เฉพาะโอนทันเวลา)</p>
-          {transfersEnabled && !expired && order.qrPayload ? <div className="flex justify-center rounded-xl border bg-white p-4"><QRCodeSVG value={order.qrPayload} size={200} /></div> : <p className="font-bold text-rose-700">ห้ามโอนเพิ่ม {uploadExpired ? "พ้นเวลาอัปโหลดใหม่แล้ว กู้ได้เฉพาะผลตรวจที่บันทึกไว้ หรือติดต่อเจ้าของ" : "หากโอนทันกำหนด ส่งรูปสลิปได้ภายใน upload deadline"}</p>}
+          {transfersEnabled && !expired && !uploadExpired && order.qrPayload && <div className="flex justify-center rounded-xl border bg-white p-4"><QRCodeSVG value={order.qrPayload} size={200} /></div>}
+          {uploadExpired ? <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm font-bold text-rose-700">หมดเวลาส่งสลิปใหม่แล้ว ({date(order.uploadDeadline)}) หากโอนแล้ว ห้ามโอนซ้ำ ให้โหลดสถานะหรือแจ้งเลขคำสั่งซื้อกับเจ้าหน้าที่</p>
+            : expired ? <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-900">หมดเวลาโอนแล้ว ({date(order.expiresAt)}) ห้ามโอนเข้ารายการนี้ หากโอนทันเวลาแล้ว ยังส่งสลิปได้ถึง {date(order.uploadDeadline)}</p>
+            : transfersEnabled && !order.qrPayload ? <p role="alert" className="font-bold text-rose-700">ยังแสดง QR ชำระเงินไม่ได้ กรุณาโหลดสถานะก่อนโอน</p> : null}
           <section aria-label="แนบและส่งสลิป" className="space-y-3 rounded-2xl border border-blu-sky bg-blu-ice/50 p-4">
             <h3 className="font-bold">แจ้งชำระเงินด้วยสลิป</h3>
             <label className={`flex min-h-24 cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed p-4 focus-within:ring-2 focus-within:ring-blu-slate focus-within:ring-offset-2 ${busy ? "cursor-not-allowed opacity-50" : "border-blu-slate bg-white hover:bg-blu-sky/20"}`}>
@@ -231,9 +234,9 @@ function PaymentForm({ pkg, onClose }: { pkg: PaymentPackage; onClose: () => voi
             </label>
             <p aria-live="polite" className={`break-all text-sm ${file ? "font-semibold text-emerald-700" : "text-blu-steel"}`}>{file ? `เลือกแล้ว: ${file.name}` : "ยังไม่ได้เลือกรูปสลิป"}</p>
             <button className={`${button} flex min-h-14 w-full items-center justify-center gap-2 shadow-sm disabled:cursor-not-allowed`} disabled={busy || !file} onClick={() => void run(() => verify())}>
-              {busy ? <><Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden="true" />กำลังดำเนินการ กรุณารอ…</> : transfersEnabled ? "2. ส่งสลิปและตรวจสอบการชำระเงิน" : "2. กู้ผลตรวจที่บันทึกไว้เท่านั้น"}
+              {busy ? <><Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden="true" />กำลังดำเนินการ กรุณารอ…</> : uploadExpired || !transfersEnabled ? "2. กู้ผลตรวจที่บันทึกไว้เท่านั้น" : "2. ส่งสลิปและตรวจสอบการชำระเงิน"}
             </button>
-            <p id="payment-slip-help" className="text-xs text-blu-steel">เลือกรูปอย่างเดียวยังไม่ส่งตรวจ ต้องกดปุ่มขั้นที่ 2 แล้วรอผล ไม่ต้องโอนเงินซ้ำ</p>
+            <p id="payment-slip-help" className="text-xs text-blu-steel">{uploadExpired || !transfersEnabled ? "หากเคยส่งสลิปแล้ว ให้เลือกรูปเดิมเพื่อกู้ผลตรวจ ไม่สามารถส่งสลิปใหม่ได้" : "เลือกรูปอย่างเดียวยังไม่ส่งตรวจ ต้องกดปุ่มขั้นที่ 2 แล้วรอผล ไม่ต้องโอนเงินซ้ำ"}</p>
           </section>
           {ownerRecheckAvailable && <button className="block text-sm font-bold underline" disabled={busy || !file} onClick={() => void run(prepareRecheck)}>OWNER: ตรวจสลิปเดิมอีกครั้งหลังแก้สกุลเงิน (1 ครั้ง)</button>}
           <button className="text-xs underline disabled:opacity-40" disabled={busy || !file || (uploadExpired && !ownerRecheckPrepared) || !transfersEnabled} onClick={() => void run(() => verify(true))}>ยังไม่ทราบผล: ยืนยันตรวจรูปเดิมซ้ำ (อาจใช้โควตาเพิ่ม)</button>

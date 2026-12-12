@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import Link from "next/link";
@@ -54,6 +54,7 @@ export default function MemberAccountPage({ identity, welcomeCoupons, staffFreeT
   const { lang } = useLanguage();
   const isEn = lang === "en";
   const [tab, setTab] = useState<Tab>("home");
+  const qrDialog = useRef<HTMLDialogElement>(null);
   const [wallet, setWallet] = useState<MemberWallet | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -204,9 +205,18 @@ export default function MemberAccountPage({ identity, welcomeCoupons, staffFreeT
       </>}
       {tab === "qr" && <section className={`${cardClass} flex flex-col items-center gap-4`}>
         <h2>{isEn ? "Check-in QR Code" : "QR สำหรับเข้าใช้บริการ"}</h2>
-        <QRCodeSVG value={identity.memberCode} size={230} title={`รหัสสมาชิก ${identity.memberCode}`} />
+        <QRCodeSVG value={identity.memberCode} size={230} marginSize={4} fgColor="#000000" bgColor="#FFFFFF" className="h-auto max-w-full border-2 border-black bg-white [color-scheme:only_light]" title={identity.memberCode} />
         <p>{member.fullName} · {identity.memberCode}</p>
+        <button type="button" className={buttonClass} aria-haspopup="dialog" onClick={() => qrDialog.current?.showModal()}>
+          {isEn ? "Enlarge QR" : "ขยาย QR"}
+        </button>
         <p className="text-xs">{isEn ? "Present this QR to staff for check-in. Not for coupons or merchandise." : "แสดงให้เจ้าหน้าที่สแกน ไม่ใช่ QR คูปองหรือรหัสรับสินค้า"}</p>
+        <dialog ref={qrDialog} aria-labelledby="check-in-qr-title" className="m-auto w-[calc(100%-1rem)] max-w-md overflow-auto rounded-2xl bg-white p-4 text-center text-black [color-scheme:only_light] backdrop:bg-black/70">
+          <h3 id="check-in-qr-title" className="mb-3 text-lg font-bold">{isEn ? "Check-in QR Code" : "QR สำหรับเข้าใช้บริการ"}</h3>
+          <QRCodeSVG value={identity.memberCode} size={400} marginSize={4} fgColor="#000000" bgColor="#FFFFFF" className="mx-auto block h-auto w-full max-w-[min(400px,60dvh)] border-4 border-black bg-white" title={identity.memberCode} />
+          <p className="mt-3 font-bold">{identity.memberCode}</p>
+          <button type="button" className={`${buttonClass} mt-3`} onClick={() => qrDialog.current?.close()}>{isEn ? "Close" : "ปิด"}</button>
+        </dialog>
       </section>}
       {tab === "coupons" && <div className="space-y-5">
         <Link href="/member/benefits#claim-coupon" className="block font-bold underline">{isEn ? "Claim a coupon with a code" : "รับคูปองด้วยรหัส"}</Link>
