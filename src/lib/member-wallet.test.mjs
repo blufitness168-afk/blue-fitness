@@ -72,6 +72,25 @@ test('welcome UI displays real available, used and expired coupons with the corr
   assert.match(expired, /หมดอายุ/);
   assert.doesNotMatch(expired, /<button/);
 });
+test('account shows separate active coupons and warns before activation', () => {
+  const Cards = load('../app/member/AccountCoupons.tsx', {
+    'next/link': { default: 'a' }, '@/lib/r6-coupon-history': { couponKinds: { GIFT: 'ของขวัญ' } },
+  });
+  const gift = { ...coupon, type: 'GIFT', title: 'น้ำดื่ม', expiresAt: '2099-01-01T00:00:00Z' };
+  const coupons = [gift, { ...gift, id: 28, status: 'PENDING_ACTIVATION' },
+    { ...gift, id: 29, usedCount: 1 }, { ...gift, id: 30, expiresAt: '2000-01-01T00:00:00Z' },
+    { ...gift, id: 31, type: 'FREE_ENTRY', source: 'WELCOME_REGISTRATION' }];
+  const html = renderToStaticMarkup(createElement(Cards, { coupons, loading: false, isEn: false }));
+  assert.match(html, /#27/);
+  assert.match(html, /#28/);
+  assert.doesNotMatch(html, /#29|#30|#31/);
+  assert.equal(html.match(/aria-haspopup="dialog"/g)?.length, 1);
+  assert.match(html, /กรุณาใช้สิทธิ์ต่อหน้าพนักงานเท่านั้น/);
+  const en = renderToStaticMarkup(createElement(Cards, { coupons, loading: false, isEn: true }));
+  assert.match(en, /Activate coupon/);
+  assert.match(en, /Show this coupon ID to staff/);
+});
+
 test('bottom-navigation wallet mounts the same genuine coupon component outside mock-only conditions', () => {
   const source = fs.readFileSync(new URL('../app/member/AccountClient.tsx', import.meta.url), 'utf8');
   assert.match(source, /tab === "coupons"[^]*?<WelcomeCoupons key=\{identity\.id\} coupons=\{welcomeCoupons\}/);

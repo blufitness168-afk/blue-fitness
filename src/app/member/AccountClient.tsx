@@ -11,6 +11,7 @@ import RealPaymentAccount from "@/components/RealPaymentAccount";
 import LanguageToggle from "@/components/LanguageToggle";
 import { useLanguage } from "@/context/LanguageContext";
 import WelcomeCoupons from "./benefits/WelcomeCoupons";
+import AccountCoupons from "./AccountCoupons";
 import type { WelcomeCoupon } from "@/lib/benefits-server";
 import type { MemberWallet } from "@/lib/real-member-wallet-server";
 import StaffFreeEntitlement from "@/components/StaffFreeEntitlement";
@@ -66,16 +67,18 @@ export default function MemberAccountPage({ identity, welcomeCoupons, staffFreeT
   const [profileError, setProfileError] = useState("");
   const member = { ...identity, ...serverProfile };
 
+  const walletRequest = useRef(0);
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    const request = ++walletRequest.current;
     setLoading(true); setError("");
     try {
       const response = await fetch("/api/member/wallet", { cache: "no-store", signal });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "โหลดกระเป๋าสมาชิกไม่สำเร็จ");
-      if (!signal?.aborted) setWallet(result.data);
+      if (!signal?.aborted && request === walletRequest.current) setWallet(result.data);
     } catch (cause) {
-      if (!signal?.aborted) { setWallet(null); setError(cause instanceof Error ? cause.message : "โหลดข้อมูลไม่สำเร็จ"); }
-    } finally { if (!signal?.aborted) setLoading(false); }
+      if (!signal?.aborted && request === walletRequest.current) { setWallet(null); setError(cause instanceof Error ? cause.message : "โหลดข้อมูลไม่สำเร็จ"); }
+    } finally { if (!signal?.aborted && request === walletRequest.current) setLoading(false); }
   }, []);
 
   useEffect(() => {
@@ -220,20 +223,8 @@ export default function MemberAccountPage({ identity, welcomeCoupons, staffFreeT
       </section>}
       {tab === "coupons" && <div className="space-y-5">
         <Link href="/member/benefits#claim-coupon" className="block font-bold underline">{isEn ? "Claim a coupon with a code" : "รับคูปองด้วยรหัส"}</Link>
+        <AccountCoupons key={identity.id} coupons={wallet?.coupons} isEn={isEn} loading={loading} refresh={refresh} />
         <WelcomeCoupons key={identity.id} coupons={welcomeCoupons} lang={lang} />
-        {wallet && <section className={cardClass}>
-          <h2 className="font-bold">{isEn ? "Other Coupons in Database" : "คูปองอื่นจากฐานข้อมูล (ล่าสุด 100 รายการ)"}</h2>
-          <p className="text-xs">{isEn ? "Please contact staff to redeem" : "ติดต่อเจ้าหน้าที่เพื่อใช้สิทธิ์"}</p>
-          {wallet.coupons.filter(otherCoupon).map(coupon => (
-            <article key={coupon.id} className="border-b py-3 text-sm">
-              <strong>{coupon.title}</strong>
-              <p>{couponStatus(coupon, isEn)} · {isEn ? `Used ${coupon.usedCount}/${coupon.totalQuota}` : `ใช้แล้ว ${coupon.usedCount}/${coupon.totalQuota} ครั้ง`}</p>
-              <p>{isEn ? "Expires: " : "หมดอายุ: "}{coupon.expiresAt ? dateText(coupon.expiresAt, isEn) : (isEn ? "No expiry" : "ไม่ระบุ")}</p>
-              {coupon.campaignExpiresAt && <Link className="underline" href="/member/benefits">{isEn ? "Open coupon wallet" : "เปิดกระเป๋าคูปอง"}</Link>}
-            </article>
-          ))}
-          {!wallet.coupons.some(otherCoupon) && <p>{isEn ? "No other coupons recorded" : "ไม่มีคูปองอื่นที่บันทึกไว้"}</p>}
-        </section>}
       </div>}
       {tab === "points" && <div className="space-y-5">
         {wallet && <section className={cardClass}>
@@ -373,14 +364,4 @@ export default function MemberAccountPage({ identity, welcomeCoupons, staffFreeT
       </div>
     )}
   </main>;
-}
-
-function otherCoupon(coupon: MemberWallet["coupons"][number]) {
-  return coupon.source !== "WELCOME_REGISTRATION" || coupon.type !== "FREE_ENTRY";
-}
-function couponStatus(coupon: MemberWallet["coupons"][number], isEn = false) {
-  if (coupon.status === "USED" || coupon.usedCount >= coupon.totalQuota) return isEn ? "Fully Redeemed" : "ใช้ครบแล้ว";
-  if (coupon.status === "EXPIRED" || (coupon.expiresAt && Date.parse(coupon.expiresAt) <= Date.now())) return isEn ? "Expired" : "หมดอายุ";
-  if (coupon.status === "PENDING_ACTIVATION") return isEn ? "Activation required" : "รอเปิดใช้";
-  return coupon.status === "AVAILABLE" ? (isEn ? "Available" : "ใช้ได้") : coupon.status;
 }
