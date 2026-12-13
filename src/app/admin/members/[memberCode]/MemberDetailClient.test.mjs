@@ -17,14 +17,23 @@ const imports = {
   '@/lib/admin-members-server': { currentStatus: member => member.status },
   '../MemberRoleAction': () => null,
   './OnlineCancellationControls': () => createElement('button', { type: 'button' }, 'ตรวจเงื่อนไขยกเลิก'),
+  './OwnerOrderRecovery': () => createElement('button', { type: 'button' }, 'กู้ออเดอร์ค้าง'),
 };
 vm.runInNewContext(outputText, { exports, URLSearchParams, require: name => {
   assert.ok(Object.hasOwn(imports, name), `Unexpected import: ${name}`);
   return imports[name];
 } });
 
+test('only Owner sees recovery on eligible pending orders', () => {
+  const ui = (caller, role, ids, status = 'PENDING') => render(caller, role, [status], false, {}, 'MEMBER', ids);
+  assert.match(ui('OWNER', 'OWNER', ['fixture-PENDING']), /กู้ออเดอร์ค้าง/);
+  assert.doesNotMatch(ui('OWNER', 'OWNER', []), /กู้ออเดอร์ค้าง/);
+  assert.doesNotMatch(ui('ADMIN', 'OWNER', ['fixture-PENDING']), /กู้ออเดอร์ค้าง/);
+  assert.doesNotMatch(ui('OWNER', 'OWNER', ['fixture-PAID'], 'PAID'), /กู้ออเดอร์ค้าง/);
+});
+
 const notice = /ต้องตรวจสอบก่อนยกเลิก/;
-function render(callerRole, dataRole, orders, onlineCancellationEnabled = false, histories = {}, targetRole = 'MEMBER') {
+function render(callerRole, dataRole, orders, onlineCancellationEnabled = false, histories = {}, targetRole = 'MEMBER', recoverableOrderIds = []) {
   const data = {
     callerRole: dataRole,
     member: { memberCode: 'BLU-7', role: targetRole, status: 'ACTIVE', points: 0 },
@@ -37,7 +46,7 @@ function render(callerRole, dataRole, orders, onlineCancellationEnabled = false,
     }) },
     checkins: { page: 1, rows: [] }, coupons: { page: 1, rows: [] }, ...histories,
   };
-  return renderToStaticMarkup(createElement(exports.default, { data, callerRole, onlineCancellationEnabled }));
+  return renderToStaticMarkup(createElement(exports.default, { data, callerRole, onlineCancellationEnabled, recoverableOrderIds }));
 }
 
 test('OWNER sees a read-only review notice on the online PAID row only', () => {

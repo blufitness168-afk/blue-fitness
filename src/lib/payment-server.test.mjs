@@ -35,6 +35,14 @@ function setup({ authenticated = true, masked = false, timeout = false, failFina
     if (text.includes('prepare_owner_payment_currency_recheck') || text.includes('prepare_owner_payment_recheck')) { state.recheckPrepared = true; return [{ id: 'offline-attempt' }]; }
     if (text.includes('FROM package_payment_resolution_audit')) return state.recheckPrepared ? [{ id: 'offline-audit' }] : [];
     if (text.includes('reject_unresolved_package_payment')) { state.order.status = 'REJECTED'; state.order.rejection_reason = 'OWNER_RECONCILED_REJECTION'; state.audit = (state.audit ?? 0) + 1; return [state.order]; }
+    if (text.includes('SELECT o.* FROM public.package_payment_orders')) return [state.order];
+    if (text.includes('claim_owner_pending_payment')) {
+      if (state.recoveryNoClaim) return [];
+      if (state.attempt?.state === 'VERIFIED') return [state.attempt];
+      if (state.attempt?.provider_calls === 2) return [];
+      state.attempt = { id: 'offline-attempt', state: 'PROCESSING', lease_token: values[3], provider_calls: 2 };
+      return [state.attempt];
+    }
     if (text.includes('claim_package_payment_attempt')) {
       if (state.attempt) return [state.attempt];
       if (Date.parse(state.order.upload_deadline) <= Date.now()) throw Error('Upload deadline elapsed');
@@ -96,6 +104,39 @@ function upload({ spoof = false, reconcile = false, extra = false } = {}) {
   if (extra) form.append('amount', '1');
   return new Request('https://local/api/payments/verify', { method: 'POST', body: form });
 }
+function recoveryUpload() {
+  const form = new FormData();
+  form.append('file', new File([Buffer.from([137,80,78,71,13,10,26,10,1])], 'fixture.png', { type: 'image/png' }));
+  form.append('confirmed', 'true');
+  return new Request('https://local/api/admin/payments/recover', { method: 'POST', body: form });
+}
+
+test('Owner pending recovery checks authorization and rollout before using a provider call', async () => {
+  const admin = setup({ role: 'ADMIN' });
+  admin.env.ENABLE_OWNER_ORDER_RECOVERY = 'true';
+  assert.equal((await admin.recoverOwnerPendingOrder(recoveryUpload(), orderId)).status, 403);
+  assert.equal(admin.calls.length, 0);
+  const owner = setup({ role: 'OWNER' });
+  assert.equal((await owner.recoverOwnerPendingOrder(recoveryUpload(), orderId)).status, 503);
+  owner.env.ENABLE_OWNER_ORDER_RECOVERY = 'true';
+  owner.state.recoveryNoClaim = true;
+  assert.equal((await owner.recoverOwnerPendingOrder(recoveryUpload(), orderId)).status, 409);
+  assert.equal(owner.calls.length, 0);
+});
+
+test('Owner recovery uses the target member and can finish persisted evidence without a third call', async () => {
+  const owner = setup({ role: 'OWNER', failFinalize: true });
+  owner.env.ENABLE_OWNER_ORDER_RECOVERY = 'true';
+  owner.state.order.member_id = 102;
+  assert.equal((await owner.recoverOwnerPendingOrder(recoveryUpload(), orderId)).status, 503);
+  assert.equal(owner.state.attempt.state, 'VERIFIED');
+  const result = await owner.recoverOwnerPendingOrder(recoveryUpload(), orderId);
+  assert.deepEqual(await result.json(), { status: 'PAID' });
+  assert.equal(owner.calls.length, 1);
+  assert.equal(owner.state.benefits, 1);
+  assert.ok(owner.queries.filter(q => q.text.includes('finalize_package_payment')).every(q => q.values[1] === 102));
+});
+
 test('unauthenticated and cross-origin requests never consume quota', async () => {
   const app = setup({ authenticated: false }); assert.equal((await app.verifyOrder(upload(), orderId)).status, 401); assert.equal(app.calls.length, 0);
   const other = setup(); const req = upload(); req.headers.set('origin', 'https://evil'); assert.equal((await other.verifyOrder(req, orderId)).status, 403); assert.equal(other.calls.length, 0);

@@ -233,6 +233,112 @@ export async function prepareOwnerRecheck(request: Request, orderId: string) {
   } catch { return json({ error: "ไม่สามารถเปิดตรวจซ้ำได้ หรือใช้สิทธิ์ไปแล้ว" }, 409); }
 }
 
+async function verifyClaimedSlip(sql: ReturnType<typeof sqlClient>, order: PaymentOrder, attempt: { id: string }, lease: string, file: File, key: string) {
+  const orderId = order.id;
+  const upload = new FormData();
+  upload.append("image", file, `slip.${file.type.split("/")[1]}`);
+  upload.append("matchAccount", "true");
+  upload.append("matchAmount", (order.amount_satang / 100).toFixed(2));
+  upload.append("checkDuplicate", "true");
+  upload.append("remark", order.id);
+  // Duplicate flags alone cannot settle or reject a transfer: validate full
+  // evidence and let DB global transRef uniqueness decide ownership.
+  let result: unknown;
+  try {
+    const response = await fetch("https://api.easyslip.com/v2/verify/bank", { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: upload, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12_000) });
+    result = JSON.parse((await boundedBody(response, 65536, 12_000)).toString("utf8"));
+    if (!response.ok) {
+      // Even structured provider failures are fail-closed. Do not auto-resubmit.
+      throw Error("PROVIDER_UNKNOWN");
+    }
+  } catch {
+    await sql`UPDATE package_payment_attempts SET state = 'UNKNOWN', updated_at = now() WHERE id = ${attempt.id}::uuid AND lease_token = ${lease}::uuid AND state = 'PROCESSING'`;
+    return json({ pending: true, error: "ยังยืนยันไม่ได้ ผู้ให้บริการอาจใช้โควตาแล้ว ห้ามโอนซ้ำ กรุณาโหลดสถานะหรือติดต่อเจ้าหน้าที่" }, 202);
+  }
+  let evidence;
+  try { evidence = validateSlip(result, order); }
+  catch (cause) {
+    // Record the policy failure without the slip, provider payload or credentials.
+    console.warn("[payment] slip validation rejected", { orderId, attemptId: attempt.id, reason: cause instanceof Error ? cause.message : "INVALID_PAYMENT_EVIDENCE" });
+    await sql`UPDATE package_payment_attempts SET state = 'REJECTED', rejection_reason = 'PROVIDER_VALIDATION_FAILED', updated_at = now() WHERE id = ${attempt.id}::uuid AND lease_token = ${lease}::uuid AND state = 'PROCESSING'`;
+    const reason = cause instanceof Error ? cause.message : "ไม่สามารถยืนยันข้อมูลสลิปได้";
+    return json({ error: `ตรวจสลิปไม่ผ่าน: ${reason} หากโอนแล้ว อย่าโอนซ้ำ ให้แจ้งเลขคำสั่งซื้อกับเจ้าหน้าที่` }, 422);
+  }
+  const saved = await sql`UPDATE package_payment_attempts SET state = 'VERIFIED', evidence = ${JSON.stringify(evidence)}::jsonb, updated_at = now() WHERE id = ${attempt.id}::uuid AND lease_token = ${lease}::uuid AND state = 'PROCESSING' RETURNING id`;
+  if (!saved[0]) return json({ pending: true, error: "รอการตรวจสอบสถานะ ห้ามโอนซ้ำ" }, 202);
+  return null;
+}
+
+const ownerRecoveryEnabled = () => process.env.ENABLE_OWNER_ORDER_RECOVERY === "true";
+
+export async function ownerRecoverableOrderIds(memberCode: string): Promise<string[]> {
+  if (!ownerRecoveryEnabled()) return [];
+  try {
+    const auth = await identity();
+    if (auth?.member.role !== "OWNER" || auth.member.status === "SUSPENDED") return [];
+    const sql = sqlClient();
+    const [installed] = await sql`SELECT to_regprocedure('public.claim_owner_pending_payment(uuid,integer,text,uuid,text,boolean)') IS NOT NULL AS ready`;
+    if (!installed?.ready) return [];
+    const rows = await sql`SELECT o.id FROM public.package_payment_orders o
+      JOIN public.members m ON m.id=o.member_id JOIN public.package_payment_attempts a ON a.order_id=o.id
+      WHERE m.member_code=${memberCode} AND m.status<>'SUSPENDED' AND o.status='PENDING'
+        AND o.upload_deadline<=now() AND a.created_at<=o.upload_deadline AND public.owner_pending_payment_actor(${auth.digest})=${auth.member.id}
+        AND ((a.state='UNKNOWN' AND a.provider_calls=1 AND a.updated_at<=now()-interval '2 minutes'
+          AND NOT EXISTS (SELECT FROM public.package_payment_resolution_audit r WHERE r.order_id=o.id AND r.action='OWNER_RECHECK'))
+        OR (a.state='VERIFIED' AND a.provider_calls=2 AND EXISTS (SELECT FROM public.package_payment_resolution_audit r
+          WHERE r.order_id=o.id AND r.attempt_id=a.id AND r.actor_member_id=${auth.member.id}
+          AND r.action='OWNER_RECHECK' AND r.reason_code='STAFF_PENDING_ORDER_RECOVERY')))`;
+    return rows.map(row => String(row.id));
+  } catch { return []; }
+}
+
+export async function recoverOwnerPendingOrder(request: Request, orderId: string) {
+  if (!sameOrigin(request)) return json({ error: "ไม่อนุญาตคำขอข้ามเว็บไซต์" }, 403);
+  if (!uuid.safeParse(orderId).success) return json({ error: "ไม่พบคำสั่งซื้อ" }, 404);
+  try {
+    const auth = await identity();
+    if (auth?.member.role !== "OWNER" || auth.member.status === "SUSPENDED") return json({ error: "OWNER เท่านั้น" }, 403);
+    if (!ownerRecoveryEnabled()) return json({ error: "ยังไม่เปิดใช้งานการกู้ออเดอร์" }, 503);
+    const type = request.headers.get("content-type") ?? "";
+    let file: File;
+    try {
+      if (!type.startsWith("multipart/form-data;")) throw Error();
+      const form = await new Response(await boundedBody(request, MAX_SLIP_BYTES + 65536), { headers: { "Content-Type": type } }).formData();
+      const value = form.get("file");
+      if (form.getAll("file").length !== 1 || form.getAll("confirmed").length !== 1 || form.get("confirmed") !== "true"
+        || [...form.keys()].some(k => k !== "file" && k !== "confirmed") || !(value instanceof File) || value.size <= 0 || value.size > MAX_SLIP_BYTES
+        || !validImageSignature(value.type, new Uint8Array(await value.slice(0, 12).arrayBuffer()))) throw Error();
+      file = value;
+    } catch { return json({ error: "กรุณายืนยันและแนบไฟล์สลิปต้นฉบับ JPG, PNG, GIF หรือ WebP ไม่เกิน 4 MB" }, 400); }
+    const sql = sqlClient();
+    const [order] = await sql`SELECT o.* FROM public.package_payment_orders o JOIN public.members m ON m.id=o.member_id
+      WHERE o.id=${orderId}::uuid AND m.status<>'SUSPENDED' AND public.owner_pending_payment_actor(${auth.digest})=${auth.member.id}` as PaymentOrder[];
+    if (!order) return json({ error: "ไม่พบคำสั่งซื้อหรือไม่มีสิทธิ์" }, 404);
+    if (order.status === "PAID") return json({ status: "PAID" });
+    if (order.status !== "PENDING") return json({ error: "รายการนี้ไม่อยู่ในสถานะรอยืนยัน" }, 409);
+    const hash = createHash("sha256").update(Buffer.from(await file.arrayBuffer())).digest("hex");
+    const key = process.env.EASYSLIP_PAYMENT_V2_API_KEY;
+    const lease = randomUUID();
+    const canVerify = paymentReadiness(process.env).transfersEnabled && !!key;
+    const [attempt] = await sql`SELECT id,state,lease_token FROM public.claim_owner_pending_payment(${orderId}::uuid,
+      ${order.member_id},${auth.digest},${lease}::uuid,${hash},${canVerify})`;
+    if (!attempt) return json({ error: canVerify
+      ? "กู้ไม่ได้: ไฟล์ไม่ตรงกับไฟล์เดิม หรือออเดอร์ไม่เข้าเงื่อนไข/ใช้สิทธิ์ตรวจซ้ำแล้ว กรุณาโหลดสถานะก่อน"
+      : "ระบบตรวจสลิปยังไม่พร้อม และไม่พบผลตรวจเดิมที่กู้ได้" }, canVerify ? 409 : 503);
+    if (attempt.state !== "VERIFIED") {
+      if (!key || attempt.state !== "PROCESSING" || attempt.lease_token !== lease) return json({ error: "ยังยืนยันผลไม่ได้ กรุณาโหลดสถานะก่อน" }, 409);
+      const failed = await verifyClaimedSlip(sql, order, { id: String(attempt.id) }, lease, file, key);
+      if (failed) return failed;
+    }
+    const [settled] = await sql`SELECT status,rejection_reason FROM public.finalize_package_payment(${orderId}::uuid,
+      ${order.member_id},${auth.digest},${attempt.id}::uuid)`;
+    if (settled?.status === "PAID") return json({ status: "PAID" });
+    return json({ error: settled?.rejection_reason === "DUPLICATE_TRANS_REF" ? "สลิปนี้ถูกใช้แล้ว ไม่ได้เพิ่มแพ็กเกจ" : "ยังบันทึกการชำระไม่สำเร็จ กรุณาโหลดสถานะและอย่าโอนซ้ำ" }, 409);
+  } catch {
+    return json({ error: "ยังยืนยันผลการกู้ไม่ได้ กรุณาโหลดสถานะและอย่าโอนซ้ำ" }, 503);
+  }
+}
+
 export async function verifyOrder(request: Request, orderId: string) {
   if (!sameOrigin(request)) return json({ error: "ไม่อนุญาตคำขอข้ามเว็บไซต์" }, 403);
   if (!uuid.safeParse(orderId).success) return json({ error: "ไม่พบคำสั่งซื้อ" }, 404);
@@ -270,37 +376,8 @@ export async function verifyOrder(request: Request, orderId: string) {
     if (attempt.state !== "VERIFIED" && attempt.lease_token !== lease) return json({ pending: true, error: "ยังรอผลตรวจ ห้ามโอนซ้ำ โหลดสถานะ หรือใช้รูปเดิมตรวจซ้ำหลัง 2 นาทีโดยยอมรับค่าโควตา" }, 202);
     if (attempt.state !== "VERIFIED") {
       if (!key) return json({ pending: true, error: "ระบบตรวจสลิปยังไม่พร้อม ไม่ได้เรียกผู้ให้บริการ" }, 503);
-      const upload = new FormData();
-      upload.append("image", file, `slip.${file.type.split("/")[1]}`);
-      upload.append("matchAccount", "true");
-      upload.append("matchAmount", (order.amount_satang / 100).toFixed(2));
-      upload.append("checkDuplicate", "true");
-      upload.append("remark", order.id);
-      // Duplicate flags alone cannot settle or reject a transfer: validate full
-      // evidence and let DB global transRef uniqueness decide ownership.
-      let result: unknown;
-      try {
-        const response = await fetch("https://api.easyslip.com/v2/verify/bank", { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: upload, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12_000) });
-        result = JSON.parse((await boundedBody(response, 65536, 12_000)).toString("utf8"));
-        if (!response.ok) {
-          // Even structured provider failures are fail-closed. Do not auto-resubmit.
-          throw Error("PROVIDER_UNKNOWN");
-        }
-      } catch {
-        await sql`UPDATE package_payment_attempts SET state = 'UNKNOWN', updated_at = now() WHERE id = ${attempt.id}::uuid AND lease_token = ${lease}::uuid AND state = 'PROCESSING'`;
-        return json({ pending: true, error: "ยังยืนยันไม่ได้ ผู้ให้บริการอาจใช้โควตาแล้ว ห้ามโอนซ้ำ กรุณาโหลดสถานะหรือติดต่อเจ้าหน้าที่" }, 202);
-      }
-      let evidence;
-      try { evidence = validateSlip(result, order); }
-      catch (cause) {
-        // Record the policy failure without the slip, provider payload or credentials.
-        console.warn("[payment] slip validation rejected", { orderId, attemptId: attempt.id, reason: cause instanceof Error ? cause.message : "INVALID_PAYMENT_EVIDENCE" });
-        await sql`UPDATE package_payment_attempts SET state = 'REJECTED', rejection_reason = 'PROVIDER_VALIDATION_FAILED', updated_at = now() WHERE id = ${attempt.id}::uuid AND lease_token = ${lease}::uuid AND state = 'PROCESSING'`;
-        const reason = cause instanceof Error ? cause.message : "ไม่สามารถยืนยันข้อมูลสลิปได้";
-        return json({ error: `ตรวจสลิปไม่ผ่าน: ${reason} หากโอนแล้ว อย่าโอนซ้ำ ให้แจ้งเลขคำสั่งซื้อกับเจ้าหน้าที่` }, 422);
-      }
-      const saved = await sql`UPDATE package_payment_attempts SET state = 'VERIFIED', evidence = ${JSON.stringify(evidence)}::jsonb, updated_at = now() WHERE id = ${attempt.id}::uuid AND lease_token = ${lease}::uuid AND state = 'PROCESSING' RETURNING id`;
-      if (!saved[0]) return json({ pending: true, error: "รอการตรวจสอบสถานะ ห้ามโอนซ้ำ" }, 202);
+      const failed = await verifyClaimedSlip(sql, order, { id: String(attempt.id) }, lease, file, key);
+      if (failed) return failed;
     }
     // Evidence persisted first: DB/network failure can retry finalization without quota.
     const completed = await sql`SELECT * FROM finalize_package_payment(${orderId}::uuid, ${auth.member.id}, ${auth.digest}, ${attempt.id}::uuid)`;

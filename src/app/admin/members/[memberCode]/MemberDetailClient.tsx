@@ -2,6 +2,7 @@ import Link from "next/link";
 import { currentStatus, type getAdminMember } from "@/lib/admin-members-server";
 import MemberRoleAction from "../MemberRoleAction";
 import OnlineCancellationControls from "./OnlineCancellationControls";
+import OwnerOrderRecovery from "./OwnerOrderRecovery";
 
 function date(value: string | null | undefined) {
   return value ? new Date(value).toLocaleString("th-TH", { timeZone: "Asia/Bangkok" }) : "—";
@@ -15,8 +16,9 @@ const categoryLabels: Record<string, string> = {
 function Table({ title, headings, rows, navigation }: { title: string; headings: string[]; rows: React.ReactNode[][]; navigation: React.ReactNode }) {
   return <section className="min-w-0 rounded-2xl border bg-white p-5"><h2 className="mb-3 font-bold">{title} (หน้าละ 100 รายการ)</h2><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{headings.map(h => <th key={h} className="whitespace-nowrap p-3">{h}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i} className="border-t">{row.map((cell, j) => <td key={j} className="whitespace-nowrap p-3">{cell}</td>)}</tr>)}{!rows.length && <tr><td colSpan={headings.length} className="p-6 text-center">ยังไม่มีประวัติ</td></tr>}</tbody></table></div>{navigation}</section>;
 }
-export default function MemberDetailClient({ data, callerRole, staffFreeEntitlement, onlineCancellationEnabled = false, memberActions, memberCategory, specialAccess }: {
+export default function MemberDetailClient({ data, callerRole, staffFreeEntitlement, onlineCancellationEnabled = false, memberActions, memberCategory, specialAccess, recoverableOrderIds = [] }: {
   data: NonNullable<Awaited<ReturnType<typeof getAdminMember>>>; callerRole?: string; staffFreeEntitlement?: React.ReactNode; onlineCancellationEnabled?: boolean; memberActions?: React.ReactNode;
+  recoverableOrderIds?: string[];
   memberCategory?: string; specialAccess?: { active: boolean; dailySlot: string | null; expiresAt: string | null; note: string | null } | null;
 }) {
   const m = data.member;
@@ -79,7 +81,9 @@ export default function MemberDetailClient({ data, callerRole, staffFreeEntitlem
             <strong className="block">ต้องตรวจสอบก่อนยกเลิก</strong>
             ข้อมูลประวัตินี้ไม่เพียงพอที่จะยืนยันที่มาของสิทธิ์และเงื่อนไขการยกเลิก ยังไม่สามารถยกเลิกจากหน้านี้ได้ และห้ามคืนเงินก่อนยืนยันว่าเข้าเงื่อนไข
           </p>
-        </> : o.status === "STAFF_TRANSFER" ? `โอนเงิน · เจ้าหน้าที่บันทึก${o.cancelledAt ? " · ยกเลิกแล้ว" : ""}` : o.status,
+        </> : o.status === "PENDING" && owner && callerRole === "OWNER" && recoverableOrderIds.includes(o.id) ? <>
+                  {o.status}<OwnerOrderRecovery key={o.id} orderId={o.id} />
+                </> : o.status === "STAFF_TRANSFER" ? `โอนเงิน · เจ้าหน้าที่บันทึก${o.cancelledAt ? " · ยกเลิกแล้ว" : ""}` : o.status,
         date(o.createdAt), o.membershipStartsAt ? date(o.membershipStartsAt) : "ไม่มีข้อมูลวันเริ่มสิทธิ์",
         o.timeSlot || "—", ...(owner ? [date(o.paidAt)] : []), date(o.membershipExpiresAt),
       ])} />

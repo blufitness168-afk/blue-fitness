@@ -125,6 +125,42 @@ test('actual incremental SQL chain: paid-only atomic coupons, replay, no backfil
   assert.equal((await scalar('SELECT expire_date AS value FROM members WHERE id=15')).getTime(), before.getTime());
   assert.equal(await scalar(`SELECT count(*)::int AS value FROM payment_transfer_refs WHERE source='PACKAGE_ORDER:${atomic.id}'`), 0);
   assert.equal(await scalar('SELECT count(*)::int AS value FROM package_payment_point_ledger WHERE member_id=15'), 0);
+  await db.exec(read('../db/migrations/20261213_owner_pending_payment_recovery.sql'));
+  await db.exec(`INSERT INTO members(id,member_code,status,role) VALUES(20,'O-20','ACTIVE','OWNER');
+    INSERT INTO auth_sessions(member_id,token_hash,expires_at) VALUES(20,'token-20',now()+interval '1 day');
+    INSERT INTO auth_sessions(member_id,token_hash,expires_at,mode,device_id) VALUES(20,'owner-kiosk',now()+interval '1 day','KIOSK','fixture');`);
+  const recoveryOrder = randomUUID(), recoveryAttempt = randomUUID(), recoveryLease = randomUUID(), recoveryHash = 'b'.repeat(64);
+  await db.query(`INSERT INTO package_payment_orders(id,member_id,request_key,package_snapshot,receiver_snapshot,subtotal_satang,
+    discount_satang,amount_satang,points_earned,created_at,expires_at,upload_deadline)
+    SELECT $1,18,gen_random_uuid(),package_snapshot,receiver_snapshot,subtotal_satang,discount_satang,amount_satang,points_earned,
+      now()-interval '60 minutes',now()-interval '45 minutes',now()-interval '15 minutes'
+    FROM package_payment_orders WHERE member_id=3`, [recoveryOrder]);
+  await db.query(`INSERT INTO package_payment_attempts(id,order_id,image_sha256,lease_token,state,created_at,updated_at)
+    VALUES($1,$2,$3,gen_random_uuid(),'UNKNOWN',now()-interval '55 minutes',now()-interval '55 minutes')`, [recoveryAttempt,recoveryOrder,recoveryHash]);
+  const claimRecovery = (session, hash = recoveryHash, memberId = 18, lease = recoveryLease, canVerify = true) => db.query(
+    'SELECT id, state, provider_calls FROM claim_owner_pending_payment($1,$2,$3,$4,$5,$6)', [recoveryOrder,memberId,session,lease,hash,canVerify]);
+  const finalizeRecovery = session => db.query('SELECT status FROM finalize_package_payment($1,18,$2,$3)', [recoveryOrder,session,recoveryAttempt]);
+  await assert.rejects(claimRecovery('token-2'), /OWNER session required/);
+  await assert.rejects(claimRecovery('owner-kiosk'), /OWNER session required/);
+  assert.equal((await claimRecovery('token-20', 'c'.repeat(64))).rows.length, 0);
+  assert.equal((await claimRecovery('token-20', recoveryHash, 17)).rows.length, 0);
+  assert.equal((await claimRecovery('token-20', recoveryHash, 18, recoveryLease, false)).rows.length, 0);
+  assert.equal(await scalar(`SELECT count(*)::int AS value FROM package_payment_resolution_audit WHERE order_id='${recoveryOrder}'`), 0);
+  const claimed = (await claimRecovery('token-20')).rows[0];
+  assert.deepEqual(claimed, { id: recoveryAttempt, state: 'PROCESSING', provider_calls: 2 });
+  assert.equal((await claimRecovery('token-20', recoveryHash, 18, randomUUID())).rows.length, 0);
+  await assert.rejects(finalizeRecovery('token-20'), /Unauthorized/);
+  const evidence = (await db.query(`SELECT verification_snapshot || jsonb_build_object('transRef',$1::text,'orderId',$2::text,
+    'paidAt', (SELECT created_at FROM package_payment_orders WHERE id=$2::uuid) + interval '4 minutes') AS proof
+    FROM package_payment_orders WHERE member_id=3`, [randomUUID(), recoveryOrder])).rows[0].proof;
+  await db.query("UPDATE package_payment_attempts SET state='VERIFIED',evidence=$2::jsonb WHERE id=$1", [recoveryAttempt,JSON.stringify(evidence)]);
+  await assert.rejects(finalizeRecovery('token-2'), /Unauthorized/);
+  assert.equal((await claimRecovery('token-20', recoveryHash, 18, randomUUID(), false)).rows[0].state, 'VERIFIED');
+  assert.equal((await finalizeRecovery('token-20')).rows[0].status, 'PAID');
+  assert.equal((await finalizeRecovery('token-20')).rows[0].status, 'PAID');
+  assert.equal(await scalar(`SELECT count(*)::int AS value FROM package_payment_point_ledger WHERE order_id='${recoveryOrder}'`), 1);
+  assert.equal(await scalar(`SELECT count(*)::int AS value FROM coupons WHERE source LIKE 'PACKAGE_ORDER:${recoveryOrder}:%'`), 2);
+  assert.equal(await scalar(`SELECT actor_member_id AS value FROM package_payment_resolution_audit WHERE order_id='${recoveryOrder}'`), 20);
   const bonus = (await db.query("SELECT * FROM coupons WHERE member_id=3 AND type='EXTRA_DAYS'")).rows[0];
   const consume = key => db.query("SELECT real_benefits_admin_action('token-19','consume',$1,$2::jsonb)", [key,JSON.stringify({couponId:bonus.id})]);
   const consumeKey = randomUUID(); const oldExpiry = await scalar('SELECT expire_date AS value FROM members WHERE id=3');

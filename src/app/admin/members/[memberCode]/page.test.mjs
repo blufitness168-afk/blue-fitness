@@ -30,6 +30,7 @@ async function render({ callerRole = 'ADMIN', dataRole = callerRole, role = 'MEM
     './StaffAvatarSection': { StaffAvatarSection: 'StaffAvatarSection' },
     '@/lib/staff-free-server': { isStaffFreeEnabled: () => staffFreeEnabled },
     '@/lib/staff-paid-rollout-server': { staffPaidReadsEnabled: () => env.ENABLE_STAFF_PAID_READS === 'true' },
+    '@/lib/payment-server': { ownerRecoverableOrderIds: async () => [] },
     '@/lib/staff-free-cancellation-server': { readStaffFreeCancellationCandidates: async code => {
       cancellationReads.push(code);
       return candidates;
