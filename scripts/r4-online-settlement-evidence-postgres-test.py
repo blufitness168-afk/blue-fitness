@@ -92,6 +92,22 @@ def exercise(root_query):
         assert scalar('SELECT test_state()') == original
         assert scalar(f'SELECT count(*) FROM {BEFORE}') == scalar(f'SELECT count(*) FROM {EFFECTS}') == '0'
 
+        apply('20261213_z_manual_bank_confirmation')
+        manual = "SELECT confirm_package_payment_from_bank(id,'token-1','TEST-BANK-11') FROM package_payment_orders WHERE member_id=11;"
+        mark_failed = """INSERT INTO members(id,member_code,status,role,points) VALUES(11,'BLU-11','EXPIRED','MEMBER',0);
+          INSERT INTO auth_sessions(member_id,token_hash,expires_at) VALUES(11,'token-11',now()+interval '1 day');
+          INSERT INTO package_payment_attempts(id,order_id,image_sha256,lease_token,state,rejection_reason)
+          SELECT gen_random_uuid(),id,repeat('a',64),gen_random_uuid(),'REJECTED','PROVIDER_VALIDATION_FAILED' FROM test_buy(11,2);"""
+        query('BEGIN;' + mark_failed + f"""DO $$ DECLARE result text; BEGIN
+          result:=({manual.rstrip(';')});
+          IF result IS DISTINCT FROM 'PAID' OR (SELECT count(*) FROM {EFFECTS})<>1 THEN
+            RAISE EXCEPTION 'Manual bank settlement result %, effects %', result, (SELECT count(*) FROM {EFFECTS});
+          END IF;
+        END $$; ROLLBACK;""")
+        deny('BEGIN;' + mark_failed + 'ALTER TABLE package_payment_orders DISABLE TRIGGER z_r4_online_settlement_effects;' + manual,
+             'P0001', 'evidence hook did not run')
+        assert scalar('SELECT test_state()') == original
+
         deny(f'SET ROLE {role}; SELECT * FROM {BEFORE}', '42501', 'permission denied')
         for table in (BEFORE, EFFECTS):
             for statement in (f'DELETE FROM {table}', f'UPDATE {table} SET order_id=order_id'):

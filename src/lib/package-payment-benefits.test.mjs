@@ -161,6 +161,26 @@ test('actual incremental SQL chain: paid-only atomic coupons, replay, no backfil
   assert.equal(await scalar(`SELECT count(*)::int AS value FROM package_payment_point_ledger WHERE order_id='${recoveryOrder}'`), 1);
   assert.equal(await scalar(`SELECT count(*)::int AS value FROM coupons WHERE source LIKE 'PACKAGE_ORDER:${recoveryOrder}:%'`), 2);
   assert.equal(await scalar(`SELECT actor_member_id AS value FROM package_payment_resolution_audit WHERE order_id='${recoveryOrder}'`), 20);
+  await db.exec(read('../db/migrations/20261213_z_manual_bank_confirmation.sql'));
+  const bankOrder = await create(16), anotherBankOrder = await create(10);
+  const bank = async (id, session = 'token-19', ref = 'BANK:001') => (await db.query(
+    'SELECT confirm_package_payment_from_bank($1,$2,$3) AS result', [id,session,ref])).rows[0].result;
+  const markFailed = id => db.query(`INSERT INTO package_payment_attempts(id,order_id,image_sha256,lease_token,state,rejection_reason)
+    VALUES(gen_random_uuid(),$1,repeat('a',64),gen_random_uuid(),'REJECTED','PROVIDER_VALIDATION_FAILED')`, [id]);
+  assert.equal(await bank(bankOrder.id), 'UNAVAILABLE');
+  await markFailed(bankOrder.id);
+  await markFailed(anotherBankOrder.id);
+  assert.equal(await bank(bankOrder.id, 'token-16'), 'FORBIDDEN');
+  assert.equal(await bank(bankOrder.id, 'owner-kiosk'), 'FORBIDDEN');
+  assert.equal(await bank(bankOrder.id, 'token-20', evidence.transRef), 'DUPLICATE');
+  assert.equal(await bank(bankOrder.id), 'PAID');
+  assert.equal(await bank(bankOrder.id, 'token-20', 'BANK:002'), 'UNAVAILABLE');
+  assert.equal(await bank(anotherBankOrder.id, 'token-20'), 'DUPLICATE');
+  assert.equal(await bank(anotherBankOrder.id, 'token-20', 'BANK:002'), 'PAID');
+  assert.equal(await scalar(`SELECT verification_snapshot->>'source' AS value FROM package_payment_orders WHERE id='${bankOrder.id}'`), 'MANUAL_BANK_CONFIRMATION');
+  assert.equal(await scalar(`SELECT delta AS value FROM package_payment_point_ledger WHERE order_id='${bankOrder.id}'`), bankOrder.points_earned);
+  assert.equal(await scalar(`SELECT count(*)::int AS value FROM coupons WHERE source LIKE 'PACKAGE_ORDER:${bankOrder.id}:%'`), 2);
+  assert.equal(await scalar(`SELECT count(*)::int AS value FROM package_payment_resolution_audit WHERE order_id='${bankOrder.id}'`), 0);
   const bonus = (await db.query("SELECT * FROM coupons WHERE member_id=3 AND type='EXTRA_DAYS'")).rows[0];
   const consume = key => db.query("SELECT real_benefits_admin_action('token-19','consume',$1,$2::jsonb)", [key,JSON.stringify({couponId:bonus.id})]);
   const consumeKey = randomUUID(); const oldExpiry = await scalar('SELECT expire_date AS value FROM members WHERE id=3');

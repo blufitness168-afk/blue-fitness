@@ -292,6 +292,42 @@ export async function ownerRecoverableOrderIds(memberCode: string): Promise<stri
   } catch { return []; }
 }
 
+export async function bankConfirmableOrders(memberCode: string, orderIds: string[]): Promise<{ id: string; amount: number }[]> {
+  const ids = orderIds.filter(id => uuid.safeParse(id).success);
+  if (!ids.length) return [];
+  try {
+    const auth = await identity();
+    if (!auth || !["ADMIN", "OWNER"].includes(auth.member.role)) return [];
+    const sql = sqlClient();
+    const [installed] = await sql`SELECT to_regprocedure('public.confirm_package_payment_from_bank(uuid,text,text)') IS NOT NULL AS ready`;
+    if (!installed?.ready) return [];
+    return await sql`SELECT o.id,o.amount_satang AS amount FROM public.package_payment_orders o
+      JOIN public.members m ON m.id=o.member_id
+      WHERE o.id=ANY(${ids}::uuid[]) AND m.member_code=${memberCode} AND m.status<>'SUSPENDED'
+        AND o.status='PENDING' AND o.amount_satang>0 AND public.bank_confirmation_attempt(o.id) IS NOT NULL
+        AND public.bank_confirmation_staff(${auth.digest})` as { id: string; amount: number }[];
+  } catch { return []; }
+}
+
+export async function confirmPaymentFromBank(request: Request, orderId: string) {
+  if (!sameOrigin(request)) return json({ error: "ไม่อนุญาตคำขอข้ามเว็บไซต์" }, 403);
+  if (!uuid.safeParse(orderId).success) return json({ error: "ไม่พบคำสั่งซื้อ" }, 404);
+  const auth = await identity();
+  if (!auth || !["ADMIN", "OWNER"].includes(auth.member.role)) return json({ error: "เฉพาะ Admin และ Owner" }, 403);
+  if (request.headers.get("content-type")?.split(";")[0] !== "application/json") return json({ error: "ข้อมูลไม่ถูกต้อง" }, 400);
+  const input = z.object({ reference: z.string().trim().regex(/^[A-Za-z0-9._:/-]{1,100}$/) }).strict();
+  const parsed = await boundedBody(request, 2048).then(body => input.safeParse(JSON.parse(body.toString("utf8")))).catch(() => null);
+  if (!parsed?.success) return json({ error: "กรุณากรอกเลขอ้างอิงธนาคารให้ถูกต้อง" }, 400);
+  try {
+    const sql = sqlClient();
+    const [row] = await sql`SELECT public.confirm_package_payment_from_bank(${orderId}::uuid,${auth.digest},${parsed.data.reference}) AS result`;
+    if (row?.result === "PAID") return json({ status: "PAID" });
+    if (row?.result === "FORBIDDEN") return json({ error: "เฉพาะ Admin และ Owner" }, 403);
+    if (row?.result === "DUPLICATE") return json({ error: "เลขอ้างอิงนี้ถูกใช้แล้ว" }, 409);
+    return json({ error: "ออเดอร์นี้ไม่สามารถยืนยันจากธนาคารได้ กรุณาโหลดสถานะใหม่" }, 409);
+  } catch { return json({ error: "ยืนยันยอดไม่ได้ กรุณาโหลดสถานะใหม่ก่อนลองอีกครั้ง" }, 503); }
+}
+
 export async function recoverOwnerPendingOrder(request: Request, orderId: string) {
   if (!sameOrigin(request)) return json({ error: "ไม่อนุญาตคำขอข้ามเว็บไซต์" }, 403);
   if (!uuid.safeParse(orderId).success) return json({ error: "ไม่พบคำสั่งซื้อ" }, 404);
