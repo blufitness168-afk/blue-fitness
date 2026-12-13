@@ -109,6 +109,16 @@ test('v2 success, transRef, all exact amount fields and domestic currency requir
     s => s.data.isAmountMatched = false,
   ]) { const s = slip(); change(s); assert.throws(() => validateSlip(s, order, now)); }
 });
+test('EasySlip zero local amount does not override the exact primary amount, including numeric THB currency', () => {
+  for (const currency of ['', '764', 764]) {
+    const s = slip();
+    s.data.rawSlip.amount.local = { amount: 0, currency };
+    assert.equal(validateSlip(s, order, now).amountSatang, order.amount_satang);
+    s.data.rawSlip.amount.amount = 19;
+    assert.throws(() => validateSlip(s, order, now), /ยอดโอนไม่ตรง/);
+  }
+});
+
 test('ISO 4217 numeric THB code 764 accepts the registered PromptPay shape without receiver bank fields', () => {
   const expected = { ...order, receiver_snapshot: { promptpay: '0890000000', bankCode: '002', bankAccount: '1234567890', name: 'นาย ทดสอบ ระบบ' } };
   for (const currency of ['THB', '764', 764]) {

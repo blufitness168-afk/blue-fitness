@@ -81,7 +81,10 @@ export function validateSlip(result: unknown, order: { id: string; amount_satang
   if ((details.isAmountMatched !== undefined && details.isAmountMatched !== true) || [details.amountInSlip, details.amountInOrder, details.requestedAmount].some(v => v !== undefined && satang(v) !== order.amount_satang)) throw Error("ยอดตรวจสอบไม่ตรงกับคำสั่งซื้อ");
   // Domestic rawSlip amounts are THB; reject any explicit foreign currency.
   if ((data.countryCode !== undefined && data.countryCode !== "TH") || [local.currency, amount.currency, details.currency].some(c => c !== undefined && c !== "" && !isThaiBahtCurrency(c))) throw Error("รองรับการชำระเงินบาทในประเทศไทยเท่านั้น");
-  if (satang(amount.amount) !== order.amount_satang || (local.amount !== undefined && isThaiBahtCurrency(local.currency) && satang(local.amount) !== order.amount_satang)) throw Error("ยอดโอนไม่ตรงกับคำสั่งซื้อ");
+  // EasySlip can return local.amount=0 when no converted/local amount is available,
+  // including a THB currency code. The primary rawSlip amount remains authoritative.
+  const localAmount = local.amount === undefined ? null : satang(local.amount);
+  if (satang(amount.amount) !== order.amount_satang || (localAmount !== null && localAmount > 0 && isThaiBahtCurrency(local.currency) && localAmount !== order.amount_satang)) throw Error("ยอดโอนไม่ตรงกับคำสั่งซื้อ");
   if (typeof data.date !== "string" || !z.iso.datetime({ offset: true }).safeParse(data.date).success || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(data.date)) throw Error("เวลาสลิปไม่ถูกต้อง");
   const paidAt = Date.parse(data.date);
   if (!Number.isFinite(paidAt) || paidAt < Date.parse(order.created_at) - SLIP_TOLERANCE_MS || paidAt > Date.parse(order.expires_at) || paidAt > now + SLIP_TOLERANCE_MS) throw Error("เวลาการโอนอยู่นอกช่วงคำสั่งซื้อ");
