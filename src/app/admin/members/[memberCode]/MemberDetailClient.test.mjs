@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { createElement } from 'react';
+import { createElement, useRef, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as jsxRuntime from 'react/jsx-runtime';
 import ts from 'typescript';
@@ -11,29 +11,38 @@ const { outputText } = ts.transpileModule(readFileSync(new URL('./MemberDetailCl
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
 });
 const exports = {};
+const bank = {};
+vm.runInNewContext(ts.transpileModule(readFileSync(new URL('./BankConfirmation.tsx', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+}).outputText, { exports: bank, require: name => ({
+  'react/jsx-runtime': jsxRuntime, react: { useRef, useState }, 'next/navigation': { useRouter: () => ({}) },
+})[name] });
 const imports = {
   'react/jsx-runtime': jsxRuntime,
   'next/link': ({ href, children }) => createElement('a', { href }, children),
   '@/lib/admin-members-server': { currentStatus: member => member.status },
   '../MemberRoleAction': () => null,
   './OnlineCancellationControls': () => createElement('button', { type: 'button' }, 'ตรวจเงื่อนไขยกเลิก'),
-  './OwnerOrderRecovery': () => createElement('button', { type: 'button' }, 'กู้ออเดอร์ค้าง'),
+  './BankConfirmation': bank.default,
 };
 vm.runInNewContext(outputText, { exports, URLSearchParams, require: name => {
   assert.ok(Object.hasOwn(imports, name), `Unexpected import: ${name}`);
   return imports[name];
 } });
 
-test('only Owner sees recovery on eligible pending orders', () => {
-  const ui = (caller, role, ids, status = 'PENDING') => render(caller, role, [status], false, {}, 'MEMBER', ids);
-  assert.match(ui('OWNER', 'OWNER', ['fixture-PENDING']), /กู้ออเดอร์ค้าง/);
-  assert.doesNotMatch(ui('OWNER', 'OWNER', []), /กู้ออเดอร์ค้าง/);
-  assert.doesNotMatch(ui('ADMIN', 'OWNER', ['fixture-PENDING']), /กู้ออเดอร์ค้าง/);
-  assert.doesNotMatch(ui('OWNER', 'OWNER', ['fixture-PAID'], 'PAID'), /กู้ออเดอร์ค้าง/);
+test('bank confirmation has one field and one submit button on eligible pending rows, without recovery UI', () => {
+  for (const role of ['ADMIN', 'OWNER']) {
+    const html = render(role, role, ['PENDING', 'PAID'], false, {}, 'MEMBER', [{ id: 'fixture-PENDING', amount: 90000 }]);
+    assert.equal((html.match(/<input/g) ?? []).length, 1);
+    assert.equal((html.match(/<button type="submit"/g) ?? []).length, 1);
+    assert.match(html, /name="reference"/);
+    assert.match(html, /900\.00 บาท/);
+    assert.doesNotMatch(html, /กู้ออเดอร์ค้าง|<details|<dialog/);
+  }
 });
 
 const notice = /ต้องตรวจสอบก่อนยกเลิก/;
-function render(callerRole, dataRole, orders, onlineCancellationEnabled = false, histories = {}, targetRole = 'MEMBER', recoverableOrderIds = []) {
+function render(callerRole, dataRole, orders, onlineCancellationEnabled = false, histories = {}, targetRole = 'MEMBER', bankOrders = []) {
   const data = {
     callerRole: dataRole,
     member: { memberCode: 'BLU-7', role: targetRole, status: 'ACTIVE', points: 0 },
@@ -46,7 +55,7 @@ function render(callerRole, dataRole, orders, onlineCancellationEnabled = false,
     }) },
     checkins: { page: 1, rows: [] }, coupons: { page: 1, rows: [] }, ...histories,
   };
-  return renderToStaticMarkup(createElement(exports.default, { data, callerRole, onlineCancellationEnabled, recoverableOrderIds }));
+  return renderToStaticMarkup(createElement(exports.default, { data, callerRole, onlineCancellationEnabled, bankOrders }));
 }
 
 test('OWNER sees a read-only review notice on the online PAID row only', () => {

@@ -10,7 +10,7 @@ const { outputText } = ts.transpileModule(readFileSync(new URL('./page.tsx', imp
 
 async function render({ callerRole = 'ADMIN', dataRole = callerRole, role = 'MEMBER', status = 'ACTIVE', state, error,
   staffFreeEnabled = false, candidates = [], env = {} } = {}) {
-  const data = { callerRole: dataRole, member: { memberCode: 'BLU-3', role, status } };
+  const data = { callerRole: dataRole, member: { memberCode: 'BLU-3', role, status }, orders: { rows: [] } };
   const reads = [], cancellationReads = [];
   const element = (type, props) => ({ type, props });
   const imports = {
@@ -30,7 +30,7 @@ async function render({ callerRole = 'ADMIN', dataRole = callerRole, role = 'MEM
     './StaffAvatarSection': { StaffAvatarSection: 'StaffAvatarSection' },
     '@/lib/staff-free-server': { isStaffFreeEnabled: () => staffFreeEnabled },
     '@/lib/staff-paid-rollout-server': { staffPaidReadsEnabled: () => env.ENABLE_STAFF_PAID_READS === 'true' },
-    '@/lib/payment-server': { ownerRecoverableOrderIds: async () => [] },
+    '@/lib/payment-server': { bankConfirmableOrders: async () => [] },
     '@/lib/staff-free-cancellation-server': { readStaffFreeCancellationCandidates: async code => {
       cancellationReads.push(code);
       return candidates;

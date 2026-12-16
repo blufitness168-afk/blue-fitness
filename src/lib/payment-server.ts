@@ -304,7 +304,7 @@ export async function bankConfirmableOrders(memberCode: string, orderIds: string
     return await sql`SELECT o.id,o.amount_satang AS amount FROM public.package_payment_orders o
       JOIN public.members m ON m.id=o.member_id
       WHERE o.id=ANY(${ids}::uuid[]) AND m.member_code=${memberCode} AND m.status<>'SUSPENDED'
-        AND o.status='PENDING' AND o.amount_satang>0 AND public.bank_confirmation_attempt(o.id) IS NOT NULL
+        AND o.status='PENDING' AND o.amount_satang>0
         AND public.bank_confirmation_staff(${auth.digest})` as { id: string; amount: number }[];
   } catch { return []; }
 }
@@ -325,7 +325,11 @@ export async function confirmPaymentFromBank(request: Request, orderId: string) 
     if (row?.result === "FORBIDDEN") return json({ error: "เฉพาะ Admin และ Owner" }, 403);
     if (row?.result === "DUPLICATE") return json({ error: "เลขอ้างอิงนี้ถูกใช้แล้ว" }, 409);
     return json({ error: "ออเดอร์นี้ไม่สามารถยืนยันจากธนาคารได้ กรุณาโหลดสถานะใหม่" }, 409);
-  } catch { return json({ error: "ยืนยันยอดไม่ได้ กรุณาโหลดสถานะใหม่ก่อนลองอีกครั้ง" }, 503); }
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    console.warn("[payment] bank confirmation failed", { sqlState: typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined });
+    return json({ error: "ยืนยันยอดไม่ได้ กรุณาโหลดสถานะใหม่ก่อนลองอีกครั้ง" }, 503);
+  }
 }
 
 export async function recoverOwnerPendingOrder(request: Request, orderId: string) {

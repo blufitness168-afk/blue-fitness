@@ -92,7 +92,7 @@ def exercise(root_query):
         assert scalar('SELECT test_state()') == original
         assert scalar(f'SELECT count(*) FROM {BEFORE}') == scalar(f'SELECT count(*) FROM {EFFECTS}') == '0'
 
-        apply('20261213_z_manual_bank_confirmation')
+        apply('20261213_z_manual_bank_confirmation', '20261216_manual_bank_confirmation_all_pending')
         manual = "SELECT confirm_package_payment_from_bank(id,'token-1','TEST-BANK-11') FROM package_payment_orders WHERE member_id=11;"
         mark_failed = """INSERT INTO members(id,member_code,status,role,points) VALUES(11,'BLU-11','EXPIRED','MEMBER',0);
           INSERT INTO auth_sessions(member_id,token_hash,expires_at) VALUES(11,'token-11',now()+interval '1 day');
@@ -198,6 +198,22 @@ def exercise(root_query):
           AND c.checkin_time<e.confirmed_at AND k.accepted_at>e.confirmed_at''') == '1'
         assert scalar(f'''SELECT e.checkin_fingerprint <> r4_online_private.checkin_fingerprint(b.member_id)
           FROM {BEFORE} b JOIN {EFFECTS} e USING (order_id) WHERE b.member_id=8''') == 't'
+        query("""INSERT INTO members(id,member_code,status,role,points) VALUES(11,'BLU-11','EXPIRED','MEMBER',0);
+          INSERT INTO auth_sessions(member_id,token_hash,expires_at) VALUES(11,'token-11',now()+interval '1 day');
+          SELECT test_prepare(11,2);""")
+        provider_proof = scalar("SELECT a.evidence FROM package_payment_attempts a JOIN test_attempts t ON t.id=a.id WHERE t.member_id=11")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            manual_first = pool.submit(query, "BEGIN; SET LOCAL application_name='bank-confirm-first'; " + manual + " SELECT pg_sleep(3); COMMIT;")
+            wait_for("application_name='bank-confirm-first' AND wait_event='PgSleep'", manual_first)
+            automatic = pool.submit(query, "SET application_name='bank-confirm-auto'; " + finalize(11))
+            wait_for("application_name='bank-confirm-auto' AND wait_event_type='Lock'", automatic)
+            assert manual_first.result().stdout.strip() == automatic.result().stdout.strip() == 'PAID'
+        assert scalar("SELECT a.evidence FROM package_payment_attempts a JOIN test_attempts t ON t.id=a.id WHERE t.member_id=11 AND a.provider_calls>0 AND a.state='VERIFIED'") == provider_proof
+        assert scalar(f"""SELECT count(*) FROM {BEFORE} b JOIN {EFFECTS} e USING (order_id)
+          JOIN package_payment_point_ledger l USING (order_id)
+          JOIN package_payment_orders o ON o.id=b.order_id
+          JOIN package_payment_attempts a ON a.id=b.verified_attempt_id
+          WHERE b.member_id=11 AND a.provider_calls=0 AND o.trans_ref='TEST-BANK-11'""") == '1'
         print(f'PASS {flavor}: evidence guards/settlement/rollback/lock/replay; fingerprint detects paid admission with an earlier timestamp', flush=True)
 
 

@@ -2,7 +2,6 @@ import Link from "next/link";
 import { currentStatus, type getAdminMember } from "@/lib/admin-members-server";
 import MemberRoleAction from "../MemberRoleAction";
 import OnlineCancellationControls from "./OnlineCancellationControls";
-import OwnerOrderRecovery from "./OwnerOrderRecovery";
 import BankConfirmation from "./BankConfirmation";
 
 function date(value: string | null | undefined) {
@@ -17,9 +16,8 @@ const categoryLabels: Record<string, string> = {
 function Table({ title, headings, rows, navigation }: { title: string; headings: string[]; rows: React.ReactNode[][]; navigation: React.ReactNode }) {
   return <section className="min-w-0 rounded-2xl border bg-white p-5"><h2 className="mb-3 font-bold">{title} (หน้าละ 100 รายการ)</h2><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{headings.map(h => <th key={h} className="whitespace-nowrap p-3">{h}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i} className="border-t">{row.map((cell, j) => <td key={j} className="whitespace-nowrap p-3">{cell}</td>)}</tr>)}{!rows.length && <tr><td colSpan={headings.length} className="p-6 text-center">ยังไม่มีประวัติ</td></tr>}</tbody></table></div>{navigation}</section>;
 }
-export default function MemberDetailClient({ data, callerRole, staffFreeEntitlement, onlineCancellationEnabled = false, memberActions, memberCategory, specialAccess, recoverableOrderIds = [], bankOrders = [] }: {
+export default function MemberDetailClient({ data, callerRole, staffFreeEntitlement, onlineCancellationEnabled = false, memberActions, memberCategory, specialAccess, bankOrders = [] }: {
   data: NonNullable<Awaited<ReturnType<typeof getAdminMember>>>; callerRole?: string; staffFreeEntitlement?: React.ReactNode; onlineCancellationEnabled?: boolean; memberActions?: React.ReactNode;
-  recoverableOrderIds?: string[];
   bankOrders?: { id: string; amount: number }[];
   memberCategory?: string; specialAccess?: { active: boolean; dailySlot: string | null; expiresAt: string | null; note: string | null } | null;
 }) {
@@ -86,8 +84,7 @@ export default function MemberDetailClient({ data, callerRole, staffFreeEntitlem
         </> : o.status === "PENDING" ? <>
           {o.status}
           {bankOrders.filter(order => order.id === o.id).map(order => <BankConfirmation key={o.id} orderId={o.id}
-            memberName={`${m.fullName} (${m.memberCode})`} packageName={o.packageName} amountSatang={order.amount} />)}
-          {owner && callerRole === "OWNER" && recoverableOrderIds.includes(o.id) && <OwnerOrderRecovery key={o.id} orderId={o.id} />}
+            amountSatang={order.amount} />)}
         </> : o.status === "STAFF_TRANSFER" ? `โอนเงิน · เจ้าหน้าที่บันทึก${o.cancelledAt ? " · ยกเลิกแล้ว" : ""}` : o.status,
         date(o.createdAt), o.membershipStartsAt ? date(o.membershipStartsAt) : "ไม่มีข้อมูลวันเริ่มสิทธิ์",
         o.timeSlot || "—", ...(owner ? [date(o.paidAt)] : []), date(o.membershipExpiresAt),

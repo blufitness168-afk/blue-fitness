@@ -25,7 +25,7 @@ import AdminMemberCategoryForm from "./AdminMemberCategoryForm";
 import { getMemberCategory } from "@/lib/member-category-server";
 import OwnerSpecialAccessForm from "./OwnerSpecialAccessForm";
 import { getOwnerSpecialAccess } from "@/lib/owner-special-access-server";
-import { bankConfirmableOrders, ownerRecoverableOrderIds } from "@/lib/payment-server";
+import { bankConfirmableOrders } from "@/lib/payment-server";
 
 export default async function Page({ params, searchParams }: { params: Promise<{ memberCode: string }>; searchParams: Promise<MemberHistoryInput> }) {
   const caller = await requireAdminPage("/admin/members");
@@ -46,18 +46,17 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const showTransferRenewal = canUseMemberActions && staffPaidReadsEnabled() && process.env.ENABLE_STAFF_PAID_TRANSFER === "true";
   const isOwner = caller.role === "OWNER";
   const canEditCategory = canEdit || isOwner;
-  const [contact, timeOverride, staffFreeTerms, cancellationCandidates, memberCategory, specialAccess, recoverableOrderIds, bankOrders] = await Promise.all([
+  const [contact, timeOverride, staffFreeTerms, cancellationCandidates, memberCategory, specialAccess, bankOrders] = await Promise.all([
     canEdit ? getMemberContactEmail(m.memberCode).catch(() => null) : null,
     canEditTimeOverride ? getMemberTimeOverride(m.memberCode).catch(() => null) : null,
     m.role === "MEMBER" ? readStaffFreeTerms(m.memberCode) : [],
     isOwner && showFreeRenewal ? readStaffFreeCancellationCandidates(m.memberCode) : [],
     canEditCategory ? getMemberCategory(m.memberCode).catch(() => null) : null,
     canEdit || isOwner ? getOwnerSpecialAccess(m.memberCode).catch(() => null) : null,
-    isOwner && data.callerRole === "OWNER" && data.orders.rows.some(order => order.status === "PENDING") ? ownerRecoverableOrderIds(m.memberCode) : [],
     bankConfirmableOrders(m.memberCode, data.orders.rows.filter(order => order.status === "PENDING").map(order => order.id)),
   ]);
   return <>
-    <Client data={data} callerRole={caller.role} recoverableOrderIds={recoverableOrderIds} bankOrders={bankOrders} onlineCancellationEnabled={isOwner && data.callerRole === "OWNER" && onlineCancellationEnabled()} memberCategory={memberCategory?.category} specialAccess={specialAccess} staffFreeEntitlement={staffFreeTerms.length > 0
+    <Client data={data} callerRole={caller.role} bankOrders={bankOrders} onlineCancellationEnabled={isOwner && data.callerRole === "OWNER" && onlineCancellationEnabled()} memberCategory={memberCategory?.category} specialAccess={specialAccess} staffFreeEntitlement={staffFreeTerms.length > 0
       ? <StaffFreeEntitlement terms={staffFreeTerms} /> : undefined} memberActions={canUseMemberActions && (
         <nav aria-label="การจัดการสิทธิ์สมาชิก" className="space-y-2 rounded-2xl border bg-white p-4 text-sm">
           <div className="flex flex-wrap gap-3">

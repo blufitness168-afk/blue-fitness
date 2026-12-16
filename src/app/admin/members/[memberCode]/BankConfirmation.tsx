@@ -3,8 +3,8 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
-export default function BankConfirmation({ orderId, memberName, packageName, amountSatang }: {
-  orderId: string; memberName: string; packageName: string; amountSatang: number;
+export default function BankConfirmation({ orderId, amountSatang }: {
+  orderId: string; amountSatang: number;
 }) {
   const router = useRouter();
   const lock = useRef(false);
@@ -16,7 +16,10 @@ export default function BankConfirmation({ orderId, memberName, packageName, amo
     event.preventDefault();
     if (lock.current) return;
     const reference = String(new FormData(event.currentTarget).get("reference") ?? "").trim();
-    if (!window.confirm(`ตรวจสอบเงินเข้าจริงและยอดตรงแล้วใช่หรือไม่?\nสมาชิก: ${memberName}\nแพ็กเกจ: ${packageName}\nยอด: ${amount} บาท\nเลขอ้างอิง: ${reference}`)) return;
+    if (!reference) {
+      setMessage("กรุณากรอกเลขอ้างอิงธนาคาร");
+      return;
+    }
     lock.current = true;
     setBusy(true);
     setMessage("");
@@ -38,15 +41,12 @@ export default function BankConfirmation({ orderId, memberName, packageName, amo
     setBusy(false);
   }
 
-  return <details className="mt-1">
-    <summary className="cursor-pointer underline">ยืนยันยอดจากธนาคาร</summary>
-    <form onSubmit={confirm} className="mt-2 grid w-56 gap-2 whitespace-normal">
-      <p>ใช้เมื่อเช็กเงินเข้าจริงและยอดตรง {amount} บาท</p>
-      <label>เลขอ้างอิงธนาคาร
-        <input required name="reference" maxLength={100} disabled={busy} className="w-full rounded border p-1" />
-      </label>
-      <button type="submit" disabled={busy} className="rounded border p-1">{busy ? "กำลังยืนยัน…" : "ตรวจข้อมูลและยืนยัน"}</button>
-      <p role="status">{message}</p>
-    </form>
-  </details>;
+  return <form onSubmit={confirm} className="mt-2 grid w-56 gap-2 whitespace-normal">
+    <p>ใช้เมื่อเช็กเงินเข้าจริงและยอดตรง {amount} บาท</p>
+    <label>เลขอ้างอิงธนาคาร
+      <input required name="reference" maxLength={100} disabled={busy} className="w-full rounded border p-1" />
+    </label>
+    <button type="submit" disabled={busy} className="rounded border p-1">{busy ? "กำลังยืนยัน…" : "ยืนยันยอดจากธนาคาร"}</button>
+    <p role="status">{message}</p>
+  </form>;
 }
